@@ -22,6 +22,99 @@ class ValidatorError(RuntimeError):
     pass
 
 
+_HINT_PREFIXES = (
+    "command:",
+    "returncode:",
+    "stdout:",
+    "stderr:",
+    "请只修复",
+    "报错文件:",
+)
+
+# Go 标准库包名，undefined 时不要去工程里找同名目录
+_GO_STDLIB = {
+    "http",
+    "json",
+    "fmt",
+    "errors",
+    "strconv",
+    "log",
+    "time",
+    "context",
+    "io",
+    "os",
+    "strings",
+    "bytes",
+    "sync",
+    "sort",
+    "math",
+    "net",
+    "url",
+    "path",
+    "filepath",
+    "regexp",
+    "bufio",
+    "encoding",
+}
+
+_GO_HELPERS = ("response.go", "errors.go", "error.go")
+
+
+def compiler_excerpt(text: str, *, limit: int = 1500) -> str:
+    """去掉 command/stdout 壳，只留编译器报错行。"""
+    lines: list[str] = []
+    for line in (text or "").splitlines():
+        s = line.strip()
+        if not s or s.startswith(_HINT_PREFIXES):
+            continue
+        lines.append(s)
+    body = "\n".join(lines).strip()
+    if len(body) > limit:
+        return body[:limit].rstrip() + "…"
+    return body
+
+
+def _add_rel(root: Path, out: list[str], seen: set[str], rel: str, *, limit: int) -> None:
+    rel = rel.replace("\\", "/").lstrip("./")
+    if not rel or rel in seen or len(out) >= limit:
+        return
+    if not (root / rel).is_file():
+        return
+    seen.add(rel)
+    out.append(rel)
+
+
+def merge_related_repair_files(root: Path, text: str, paths: list[str], *, limit: int = 6) -> list[str]:
+    """报错文件优先，并带上同目录 helper 与 undefined 的业务包，避免只改调用方。"""
+    out: list[str] = []
+    seen: set[str] = set()
+    for raw in paths:
+        _add_rel(root, out, seen, str(raw or ""), limit=limit)
+
+    for rel in list(out):
+        parent = Path(rel).parent
+        for name in _GO_HELPERS:
+            helper = name if str(parent) in {".", ""} else f"{parent.as_posix()}/{name}"
+            _add_rel(root, out, seen, helper, limit=limit)
+
+    # undefined: service.ServiceError 或 undefined: service（缺包）
+    pkgs = re.findall(r"undefined:\s+([A-Za-z_]\w*)", text or "")
+    if pkgs:
+        wanted = {p for p in pkgs if p not in _GO_STDLIB}
+        matches: list[Path] = []
+        for path in root.rglob("*.go"):
+            if any(part in {"vendor", "node_modules", ".git"} for part in path.parts):
+                continue
+            if path.name.endswith("_test.go"):
+                continue
+            if path.parent.name in wanted:
+                matches.append(path)
+        matches.sort(key=lambda p: (0 if "internal" in p.parts else 1, p.as_posix()))
+        for path in matches:
+            _add_rel(root, out, seen, path.relative_to(root).as_posix(), limit=limit)
+    return out
+
+
 def parse_error_paths(text: str) -> list[str]:
     """从编译 stderr/stdout 提取相对源文件路径（去重保序）。"""
     found: list[str] = []
@@ -147,7 +240,8 @@ async def run_validator(lang: str, *, repair_count: int = 0) -> dict[str, Any]:
                 f"stderr:\n{stderr}\n"
                 f"stdout:\n{stdout}\n"
             )
-        repair_files = parse_error_paths("\n".join(blob_parts))
+        blob = "\n".join(blob_parts)
+        repair_files = merge_related_repair_files(root, blob, parse_error_paths(blob))
         return _finish(
             lang,
             ok=False,

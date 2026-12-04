@@ -154,6 +154,7 @@ def _run_status_response(result: dict[str, Any]) -> RunStatusResponse:
         task_count=int(result.get("task_count") or 0),
         validation_ok=result.get("validation_ok"),
         repair_count=int(result.get("repair_count") or 0),
+        repair_hint=result.get("repair_hint"),
         ir_dir=result.get("ir_dir"),
     )
 
@@ -296,6 +297,7 @@ async def elicit_plan_route(body: ElicitPlanBody) -> ElicitPlanResponse:
             target,
             content=body.content,
             conclusion=body.conclusion.model_dump() if body.conclusion else None,
+            mode=body.mode,
         )
     except ElicitorError as e:
         raise HTTPException(status_code=400, detail=str(e)) from e
@@ -311,12 +313,14 @@ async def elicit_plan_route(body: ElicitPlanBody) -> ElicitPlanResponse:
 async def elicit_execute_route(body: ElicitExecuteBody) -> ElicitExecuteResponse:
     target = _normalize_target(body.target)
     try:
-        result = await elicit_run_execute(target)
+        result = await elicit_run_execute(target, content=body.content)
     except ElicitorError as e:
         raise HTTPException(status_code=400, detail=str(e)) from e
+    generated = result.get("generate")
     return ElicitExecuteResponse(
         elicitation=_to_elicitation_state(result["elicitation"]),
-        generate=GenerateResponse(**result["generate"]),
+        generate=GenerateResponse(**generated) if generated else None,
+        stopped=bool(result.get("stopped")),
     )
 
 
@@ -446,6 +450,7 @@ async def run_events(target: str, request: Request) -> StreamingResponse:
                         "state": snap["state"],
                         "message": snap.get("message"),
                         "error": snap.get("error"),
+                        "repair_hint": snap.get("repair_hint"),
                         "repair_attempt": snap.get("repair_attempt"),
                         "updated_at": snap.get("updated_at"),
                         "steps": snap.get("steps") or [],

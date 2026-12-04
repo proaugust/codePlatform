@@ -83,6 +83,7 @@ class RunStatusResponse(BaseModel):
     task_count: int = 0
     validation_ok: bool | None = None
     repair_count: int = 0
+    repair_hint: str | None = None
     ir_dir: str | None = None
 
 
@@ -162,10 +163,12 @@ class ElicitPlanBody(BaseModel):
     conclusion: ElicitConclusion | None = Field(
         default=None, description="可选：前端编辑后的结论"
     )
+    mode: str = Field(default="full", description="advice=只给建议；full=完整计划文档")
 
 
 class ElicitExecuteBody(BaseModel):
     target: str = Field(..., description="生成目标：java | go")
+    content: str | None = Field(default=None, description="可选：一并写入的用户说明")
 
 
 class ElicitRestoreBody(BaseModel):
@@ -200,7 +203,8 @@ class ElicitPlanResponse(BaseModel):
 
 class ElicitExecuteResponse(BaseModel):
     elicitation: ElicitationState
-    generate: GenerateResponse
+    generate: GenerateResponse | None = None
+    stopped: bool = False
 
 
 class ElicitSessionItem(BaseModel):

@@ -48,6 +48,7 @@ def _system_prompt(lang: str) -> str:
         "}\n"
         "规则：\n"
         "- requirements/architecture/database/api 必须是完整中文 Markdown 正文。\n"
+        "- 每份只写可落地条目（表、接口、约束），不要复述用户原话，不要写示例请求体。\n"
         "- spec 各字段用简洁中文；acceptance 至少 2 条可验证标准。\n"
         "- 信息不足时做合理假设，并在文中与 assumptions 标明。\n"
         "- 接口至少包含 GET /health。\n"

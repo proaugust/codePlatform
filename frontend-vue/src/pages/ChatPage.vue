@@ -82,7 +82,7 @@ const applying = computed(() => planning.value || executing.value)
       <div class="chat-panel-head">
         <strong>分析窗口</strong>
         <span class="muted">
-          分析 = plan · 执行 = agent · 满 {{ maxTurns }} 轮自动总结关闭
+          分析给建议 · 执行核对后改代码 · 满 {{ maxTurns }} 轮自动总结关闭
           <template v-if="planReady"> · 计划就绪</template>
           <template v-if="sessionClosed"> · 已关闭</template>
         </span>
@@ -92,7 +92,7 @@ const applying = computed(() => planning.value || executing.value)
       </div>
       <div class="chat-log">
         <div v-if="!messages.length" class="muted chat-empty">
-          描述需求后选：分析（计划）只出方案；执行（分析并改代码）会先计划再改代码。
+          描述需求后选：分析只看工程并给出建议和选项；执行会先核对多轮对话，没有大出入就直接改代码。
         </div>
         <div
           v-for="(m, i) in messages"
@@ -120,36 +120,30 @@ const applying = computed(() => planning.value || executing.value)
             type="button"
             class="btn-secondary"
             :disabled="!canPlan"
-            title="plan：只分析并产出计划，不改代码"
+            title="只给建议和选项，不改代码"
             @click="onPlan"
           >
-            {{ planning && !executing ? '分析中…' : '分析（计划）' }}
+            {{ planning && !executing ? '分析中…' : '分析' }}
           </button>
           <button
             type="button"
             class="btn-gen"
             :disabled="!canPlan || busy"
-            title="agent：分析计划并改代码"
+            title="先核对多轮对话，没有大出入就直接改代码"
             @click="onPlanAndExecute"
           >
-            {{
-              planning
-                ? '分析中…'
-                : executing
-                  ? '改代码中…'
-                  : '执行（分析并改代码）'
-            }}
+            {{ executing ? '执行中…' : '执行' }}
           </button>
           <span v-if="applying && pipelineNote" class="muted">{{ pipelineNote }}</span>
           <span v-else-if="planReady" class="muted">计划就绪</span>
           <span v-else-if="readyToPlan" class="muted">可分析</span>
-          <span v-else class="muted">分析 = plan · 执行 = agent</span>
+          <span v-else class="muted">分析 = 建议 · 执行 = 核对后改代码</span>
         </div>
       </div>
 
       <div class="chat-gen-row">
         <span class="muted">
-          流程：分析（计划）→ 执行（分析并改代码）→ 到「运行」页启动
+          分析给出建议；执行在没有大出入时直接改代码；再到「运行」页启动
           <template v-if="status"> · 文档 {{ status.has_docs ? '已就绪' : '未生成' }}</template>
           <template v-if="elicitStatus"> · {{ elicitStatus }}</template>
         </span>

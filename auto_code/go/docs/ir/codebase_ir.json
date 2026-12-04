@@ -32,146 +32,78 @@
     "layers": {
       "handler": [
         "internal/handler/book_handler.go",
+        "internal/handler/middleware.go",
         "internal/handler/response.go",
-        "internal/handler/static.go"
+        "internal/handler/user_handler.go"
       ],
       "service": [
         "internal/service/book_service.go",
-        "internal/service/errors.go"
+        "internal/service/errors.go",
+        "internal/service/user_service.go"
       ],
       "repository": [
-        "internal/repository/book_repository.go"
+        "internal/repository/book_repository.go",
+        "internal/repository/user_repository.go"
       ]
     },
     "tree": [
       "internal/handler/book_handler.go",
+      "internal/handler/middleware.go",
       "internal/handler/response.go",
-      "internal/handler/static.go",
+      "internal/handler/user_handler.go",
       "internal/model/book.go",
+      "internal/model/user.go",
       "internal/repository/book_repository.go",
+      "internal/repository/user_repository.go",
       "internal/service/book_service.go",
       "internal/service/errors.go",
+      "internal/service/user_service.go",
       "main.go"
     ],
     "apis": [
       {
         "method": "*",
         "path": "GET /health",
-        "source": "main.go"
+        "source": "internal/handler/book_handler.go"
       },
       {
         "method": "*",
         "path": "GET /api/books",
-        "source": "main.go"
+        "source": "internal/handler/book_handler.go"
       },
       {
         "method": "*",
         "path": "POST /api/books",
-        "source": "main.go"
+        "source": "internal/handler/book_handler.go"
       },
       {
         "method": "*",
         "path": "GET /api/books/{id}",
-        "source": "main.go"
+        "source": "internal/handler/book_handler.go"
       },
       {
         "method": "*",
         "path": "PUT /api/books/{id}",
-        "source": "main.go"
+        "source": "internal/handler/book_handler.go"
       },
       {
         "method": "*",
         "path": "DELETE /api/books/{id}",
-        "source": "main.go"
+        "source": "internal/handler/book_handler.go"
       },
       {
         "method": "*",
         "path": "PATCH /api/books/{id}/stock",
-        "source": "main.go"
-      },
-      {
-        "method": "*",
-        "path": "GET /static/",
-        "source": "main.go"
+        "source": "internal/handler/book_handler.go"
       },
       {
         "method": "*",
         "path": "GET /{$}",
-        "source": "main.go"
+        "source": "internal/handler/book_handler.go"
       },
       {
         "method": "GET",
         "path": "/health",
-        "source": "main.go"
-      },
-      {
-        "method": "GET",
-        "path": "/api/books",
-        "source": "main.go"
-      },
-      {
-        "method": "POST",
-        "path": "/api/books",
-        "source": "main.go"
-      },
-      {
-        "method": "GET",
-        "path": "/api/books/{id}",
-        "source": "main.go"
-      },
-      {
-        "method": "PUT",
-        "path": "/api/books/{id}",
-        "source": "main.go"
-      },
-      {
-        "method": "DELETE",
-        "path": "/api/books/{id}",
-        "source": "main.go"
-      },
-      {
-        "method": "PATCH",
-        "path": "/api/books/{id}/stock",
-        "source": "main.go"
-      },
-      {
-        "method": "GET",
-        "path": "/static/",
-        "source": "main.go"
-      },
-      {
-        "method": "GET",
-        "path": "/{$}",
-        "source": "main.go"
-      },
-      {
-        "method": "*",
-        "path": "GET /api/books",
-        "source": "internal/handler/book_handler.go"
-      },
-      {
-        "method": "*",
-        "path": "POST /api/books",
-        "source": "internal/handler/book_handler.go"
-      },
-      {
-        "method": "*",
-        "path": "GET /api/books/{id}",
-        "source": "internal/handler/book_handler.go"
-      },
-      {
-        "method": "*",
-        "path": "PUT /api/books/{id}",
-        "source": "internal/handler/book_handler.go"
-      },
-      {
-        "method": "*",
-        "path": "DELETE /api/books/{id}",
-        "source": "internal/handler/book_handler.go"
-      },
-      {
-        "method": "*",
-        "path": "PATCH /api/books/{id}/stock",
         "source": "internal/handler/book_handler.go"
       },
       {
@@ -205,24 +137,59 @@
         "source": "internal/handler/book_handler.go"
       },
       {
-        "method": "*",
-        "path": "GET /{$}",
-        "source": "internal/handler/static.go"
-      },
-      {
-        "method": "*",
-        "path": "GET /static/",
-        "source": "internal/handler/static.go"
-      },
-      {
         "method": "GET",
         "path": "/{$}",
-        "source": "internal/handler/static.go"
+        "source": "internal/handler/book_handler.go"
+      },
+      {
+        "method": "*",
+        "path": "GET /api/users",
+        "source": "internal/handler/user_handler.go"
+      },
+      {
+        "method": "*",
+        "path": "POST /api/users",
+        "source": "internal/handler/user_handler.go"
+      },
+      {
+        "method": "*",
+        "path": "GET /api/users/{id}",
+        "source": "internal/handler/user_handler.go"
+      },
+      {
+        "method": "*",
+        "path": "PUT /api/users/{id}",
+        "source": "internal/handler/user_handler.go"
+      },
+      {
+        "method": "*",
+        "path": "DELETE /api/users/{id}",
+        "source": "internal/handler/user_handler.go"
       },
       {
         "method": "GET",
-        "path": "/static/",
-        "source": "internal/handler/static.go"
+        "path": "/api/users",
+        "source": "internal/handler/user_handler.go"
+      },
+      {
+        "method": "POST",
+        "path": "/api/users",
+        "source": "internal/handler/user_handler.go"
+      },
+      {
+        "method": "GET",
+        "path": "/api/users/{id}",
+        "source": "internal/handler/user_handler.go"
+      },
+      {
+        "method": "PUT",
+        "path": "/api/users/{id}",
+        "source": "internal/handler/user_handler.go"
+      },
+      {
+        "method": "DELETE",
+        "path": "/api/users/{id}",
+        "source": "internal/handler/user_handler.go"
       }
     ],
     "notes": []

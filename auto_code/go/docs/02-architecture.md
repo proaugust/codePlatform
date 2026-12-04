@@ -1,24 +1,25 @@
-# 架构设计
+# 架构
 
-## 入口
-- **唯一进程入口**：`main.go`（`go run .` / 运行页启动）。
-- 路由、CORS、PostgreSQL Store、统一响应均在 `main.go` 内实现。
-- 已移除未接线的 `internal/` 分层包，避免双轨实现。
+## 分层
+- `main.go`：装配路由、中间件、静态资源、启动 HTTP 服务（:8072）。
+- `internal/handler`：HTTP 入口，参数解析、校验转发、统一响应封装（`response.go`）、中间件（CORS、日志、panic 恢复，`middleware.go`）。
+- `internal/service`：业务规则与输入校验，错误语义（`errors.go`）。
+- `internal/repository`：内存数据访问，读写锁保护，接口化以便替换。
+- `internal/model`：领域模型与 DTO。
 
 ## 技术选型
-- 语言：Go 1.22，module `example.com/autocode`。
-- Web：标准库 `net/http` + ServeMux 方法路由。
-- 存储：PostgreSQL，驱动 `github.com/jackc/pgx/v5`。
-- 业务前端：共用 Vue 工程 `auto_code/frontend`（端口 5175），经 Vite 代理访问 8072。
+- 语言/运行时：Go 1.22。
+- Web：标准库 `net/http`，使用 `http.ServeMux` 的路径模式（`GET /api/users/{id}` 等）。
+- 序列化：`encoding/json`。
+- 存储：进程内内存 map + `sync.RWMutex`。
+- 前端：静态 HTML + 原生 JS + fetch，置于 `web/` 目录，由后端 `http.FileServer` 托管。
+
+## 模块
+- 用户模块：model.User、repository.UserRepository、service.UserService、handler.UserHandler。
+- 健康检查：`GET /health`。
+- 通用：统一响应结构 `{code,message,data}`；错误码常量。
 
 ## 部署
-- API 监听 `127.0.0.1:8072`（避免绑定 `0.0.0.0` 触发 Windows 防火墙）。
-- 环境变量 `DATABASE_URL` 可选；缺省连接本地 `localhost:5435/ai_test`。
-- CORS：localhost / 127.0.0.1 的 5173–5175。
-
-## 请求处理（修改图书）
-1. 匹配 `PUT /api/books/{id}`。
-2. 解析 id；非法 → 400 `VALIDATION_ERROR`。
-3. 解码 JSON；校验 title 非空、stock ≥ 0。
-4. 更新 PG 行；不存在 → 404 `NOT_FOUND`。
-5. 返回 200，`data` 为更新后 Book。
+- 单二进制部署，监听 8072。
+- 静态前端与 API 同源，避免额外跨域；同时开启 CORS 以支持 Vite 5173/5174 本地开发。
+- 健康检查用于探活。

@@ -11,9 +11,33 @@ type ApiError struct {
 
 func (e *ApiError) Error() string { return e.Message }
 
+// HTTPStatus 返回 HTTP 状态码，供 handler 层引用
+func (e *ApiError) HTTPStatus() int { return e.Status }
+
 var (
 	ErrValidation = &ApiError{http.StatusBadRequest, "VALIDATION_ERROR", "请求参数非法"}
 	ErrInvalidID  = &ApiError{http.StatusBadRequest, "VALIDATION_ERROR", "图书 id 必须为大于 0 的整数"}
 	ErrNotFound   = &ApiError{http.StatusNotFound, "NOT_FOUND", "图书不存在"}
 	ErrInternal   = &ApiError{http.StatusInternalServerError, "INTERNAL_ERROR", "服务内部错误"}
+
+	// 用户模块错误码（与 04-api.md 汇总表一致）
+	ErrUserNameEmpty     = &ApiError{http.StatusBadRequest, "1002", "姓名不能为空"}
+	ErrUserNameTooLong   = &ApiError{http.StatusBadRequest, "1002", "姓名长度不能超过 50 个字符"}
+	ErrUserInvalidID     = &ApiError{http.StatusBadRequest, "1003", "id 非法"}
+	ErrUserAgeRange      = &ApiError{http.StatusBadRequest, "1002", "年龄范围非法（0-150）"}
+	ErrUserEmailFormat   = &ApiError{http.StatusBadRequest, "1002", "邮箱格式非法"}
+	ErrUserPhoneFormat   = &ApiError{http.StatusBadRequest, "1002", "手机号格式非法"}
+	ErrUserStatusInvalid = &ApiError{http.StatusBadRequest, "1002", "状态非法（0-1）"}
+	ErrUserNotFound      = &ApiError{http.StatusNotFound, "1004", "用户不存在"}
+	ErrUserInternal      = &ApiError{http.StatusInternalServerError, "1500", "内部错误"}
+)
+
+// ServiceError 是 ApiError 的别名类型，便于 handler 层使用 service.ServiceError 引用。
+type ServiceError = ApiError
+
+// 通用错误码常量，供 handler 层引用。
+const (
+	CodeValidation = "VALIDATION_ERROR"
+	CodeNotFound   = "NOT_FOUND"
+	CodeInternal   = "INTERNAL_ERROR"
 )

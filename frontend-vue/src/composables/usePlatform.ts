@@ -728,7 +728,7 @@ async function onPlan() {
   if (!canPlan.value) {
     error.value = sessionClosed.value
       ? '会话已关闭，请先「新开窗口」'
-      : '请先输入需求，再点「分析计划」'
+      : '请先输入需求，再点「分析」'
     return
   }
   planning.value = true
@@ -736,8 +736,8 @@ async function onPlan() {
   error.value = ''
   result.value = null
   const note = input.value.trim()
-  pipelineNote.value = '正在分析计划…'
-  pushRunLog({ kind: 'info', title: '分析计划', message: pipelineNote.value })
+  pipelineNote.value = '正在看工程并整理建议…'
+  pushRunLog({ kind: 'info', title: '分析', message: pipelineNote.value })
   try {
     await withRunEvents(async () => {
       const r = await fetch('/api/agent/elicit/plan', {
@@ -747,6 +747,7 @@ async function onPlan() {
           target: target.value,
           content: note || null,
           conclusion: null,
+          mode: 'advice',
         }),
       })
       const data = await r.json()
@@ -761,7 +762,7 @@ async function onPlan() {
         clearDraft()
       }
       await Promise.all([refreshStatus(), loadSessions(), loadRunStatus()])
-      pipelineNote.value = data.plan_ready ? '计划已就绪，可执行生成' : '计划已处理'
+      pipelineNote.value = '分析完成'
       pushRunLog({
         kind: 'info',
         title: '计划完成',
@@ -774,7 +775,7 @@ async function onPlan() {
   } catch (e) {
     error.value = String(e)
     pipelineNote.value = ''
-    pushRunLog({ kind: 'error', title: '分析计划失败', message: String(e) })
+    pushRunLog({ kind: 'error', title: '分析失败', message: String(e) })
     await loadRunStatus()
   } finally {
     planning.value = false
@@ -783,33 +784,45 @@ async function onPlan() {
 }
 
 async function onExecute() {
-  if (!canExecute.value) {
-    error.value = sessionClosed.value
-      ? '会话已关闭，请先「新开窗口」'
-      : busy.value
-        ? '正在执行其它任务，请稍候'
-        : '请先点「分析计划」或「分析并改代码」（仅聊天确认不会改代码）'
+  if (!canPlan.value || busy.value) {
+    error.value = busy.value
+      ? '正在执行其它任务，请稍候'
+      : sessionClosed.value
+        ? '会话已关闭，请先「新开窗口」'
+        : '请先输入需求，再点「执行」'
     pipelineNote.value = error.value
-    pushRunLog({ kind: 'error', title: '无法执行生成', message: error.value })
+    pushRunLog({ kind: 'error', title: '无法执行', message: error.value })
     return
   }
+  const note = input.value.trim()
   executing.value = true
+  planning.value = true
   generating.value = true
   error.value = ''
   result.value = null
   restartInfo.value = null
-  pipelineNote.value = '正在执行生成代码…'
-  pushRunLog({ kind: 'info', title: '执行生成', message: pipelineNote.value })
+  pipelineNote.value = '正在核对多轮对话…'
+  pushRunLog({ kind: 'info', title: '执行', message: pipelineNote.value })
   try {
     await withRunEvents(async () => {
       const r = await fetch('/api/agent/elicit/execute', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ target: target.value }),
+        body: JSON.stringify({ target: target.value, content: note || null }),
       })
       const data = await r.json()
       if (!r.ok) throw new Error(detailOf(data))
       applyElicitation(data.elicitation)
+      if (note) {
+        input.value = ''
+        clearDraft()
+      }
+      if (data.stopped) {
+        pipelineNote.value = '有明显冲突，已停下，尚未改代码'
+        pushRunLog({ kind: 'info', title: '执行已停下', message: pipelineNote.value })
+        await Promise.all([refreshStatus(), loadSessions(), loadRunStatus()])
+        return
+      }
       if (data.generate) result.value = data.generate
       await Promise.all([refreshStatus(), loadRunStatus()])
       const smokeMsg =
@@ -829,41 +842,19 @@ async function onExecute() {
   } catch (e) {
     const msg = String(e)
     error.value = msg
-    pipelineNote.value = `执行生成失败：${msg}`
-    pushRunLog({ kind: 'error', title: '执行生成失败', message: msg, detail: msg })
+    pipelineNote.value = `执行失败：${msg}`
+    pushRunLog({ kind: 'error', title: '执行失败', message: msg, detail: msg })
     await loadRunStatus()
   } finally {
     executing.value = false
+    planning.value = false
     generating.value = false
   }
 }
 
-/** 分析计划 + 执行生成（一键改代码） */
+/** 核对多轮对话后直接改代码；大出入时停在分析，不先写代码。 */
 async function onPlanAndExecute() {
-  if (!canPlan.value || busy.value) {
-    error.value = busy.value
-      ? '正在执行其它任务，请稍候'
-      : sessionClosed.value
-        ? '会话已关闭，请先「新开窗口」'
-        : '请先输入需求，再点「分析并改代码」'
-    pipelineNote.value = error.value
-    return
-  }
-  // 整段共用一条 SSE，避免 plan 结束关掉再开漏事件
-  openRunEvents()
-  try {
-    await onPlan()
-    if (error.value || !planReady.value) {
-      if (!error.value) {
-        error.value = '计划未就绪，未能继续执行生成'
-        pipelineNote.value = error.value
-      }
-      return
-    }
-    await onExecute()
-  } finally {
-    closeRunEvents()
-  }
+  await onExecute()
 }
 
 async function onRestart(opts?: { withFrontend?: boolean }) {

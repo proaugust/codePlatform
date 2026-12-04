@@ -1,45 +1,45 @@
 {
   "lang": "go",
-  "raw_spec": "# 需求结论\n\n## 摘要\nGo net/http 图书 API：唯一入口 main.go；PostgreSQL（pgx）；Vue 前端 auto_code/frontend:5175。补齐 PUT 修改图书；库存 PATCH 只认 {stock} 绝对值。\n\n## 目标\n- PUT /api/books/{id} 可用\n- 前端列表编辑入口闭环\n- 统一响应 {code,message,data|error}\n- 持久化 PostgreSQL\n\n## 范围\n- 后端 main.go；前端 Vue\n- 不含登录权限；不含 internal 分层\n\n## 硬约束\n- GET /health\n- 监听 127.0.0.1:8072\n- DATABASE_URL 或默认 postgresql://postgres:postgres@localhost:5435/ai_test\n- 库存 body 只认 stock，不认 delta",
-  "mode": "incremental",
+  "raw_spec": "# 需求结论（澄清确认）\n\n## 摘要\n在现有 Go net/http 工程上增量实现用户列表功能：用户包含 id、姓名、年龄等常用字段，提供完整 CRUD 后端接口，并补充前端列表与增删改查操作；同时保留/提供 GET /health 健康检查。\n\n## 目标\n- 提供用户列表管理能力，支持 id、姓名、年龄等常用字段的完整 CRUD\n- 前后端同时落地：后端 Go net/http 接口 + 前端列表与操作界面\n\n## 范围\n- 后端用户 CRUD 接口：列表查询、按 id 查询、新增、更新、删除\n- 用户字段至少包含 id、姓名、年龄，并预留常用字段（如创建时间等）\n- 前端用户列表页面：展示用户列表、新增/编辑表单、删除操作\n- 提供 GET /health 健康检查接口\n- 在现有工程上增量补充，不重构为无关新系统\n\n## 不在范围\n- 用户认证、授权与权限体系\n- 多租户与复杂组织架构\n- 数据库选型迁移或大规模数据分库分表\n- 与用户无关的其他业务模块改造\n\n## 非功能\n- 基于 Go 标准库 net/http 实现，不引入重型框架\n- 接口返回结构化 JSON，错误码与提示清晰\n- 输入校验：姓名非空、年龄为合理数值范围\n- 前端操作有基本成功/失败反馈\n- 代码结构清晰，便于后续扩展字段\n\n## 待决问题（确认时已接受）\n- 用户数据持久化方式：内存存储、文件还是现有数据库？可先假设内存存储便于演示\n- 前端技术形态：现有工程已有前端页面则增量补充，否则采用简单静态 HTML+JS\n- 年龄字段是否允许为空或仅正整数？可先假设必填且为 0-150 的整数\n- 是否需要分页、搜索与排序？可先假设列表全量返回，后续再扩展\n\n## 用户硬需求（最高优先级，必须体现在 docs/计划/代码中）\n- 创建一个用户列表，包括id名字年龄等等常用自动，维护crud\n- 创建一个用户列表，包括id名字年龄等等常用自动，维护crud,前后端都加上\n\n## 硬约束\n- 必须提供 GET /health\n- 若工程已存在：默认增量修改，禁止无故改成无关新业务系统\n- 用户硬需求中的接口（如 DELETE 图书）必须出现在 API 文档与实现中",
+  "mode": "greenfield",
   "goals": [
-    "以 main.go + PostgreSQL 为唯一入口",
-    "统一响应体与库存 {stock}",
-    "文档/spec 与 Vue 前端对齐",
-    "删除未接线 internal/"
+    "在既有 Go net/http 工程增量实现用户列表完整 CRUD",
+    "提供前端用户列表页面与增删改操作",
+    "保留 GET /health 健康检查"
   ],
-  "scope": "main.go API + auto_code/frontend；PostgreSQL；不含 internal 分层与 static 主前端",
+  "scope": "用户模块后端 CRUD 接口 + 前端列表/新增/编辑/删除界面；不含认证授权、多租户、数据库迁移",
   "inputs": [
-    "路径参数 id（正整数）",
-    "请求体 title、author、stock",
-    "PATCH 库存仅 stock 绝对值",
-    "DATABASE_URL 可选"
+    "用户字段：name、age、email、phone、status",
+    "路径参数 id",
+    "前端表单输入与删除确认操作"
   ],
   "outputs": [
-    "统一包装 JSON data / error",
-    "错误码 VALIDATION_ERROR / NOT_FOUND / INTERNAL_ERROR",
-    "前端刷新后的图书列表"
+    "结构化 JSON 用户数据与统一错误码",
+    "前端用户列表渲染与操作反馈",
+    "GET /health 返回 {status:ok}"
   ],
   "constraints": [
-    "唯一入口 main.go（go run .）",
-    "Web 用 net/http；允许 pgx 访问 PostgreSQL",
-    "端口 127.0.0.1:8072",
-    "必须提供 GET /health",
-    "CORS 5173-5175",
-    "业务前端 auto_code/frontend:5175",
-    "PATCH /stock 只认 {stock}"
+    "仅使用 Go 标准库 net/http，不引入第三方 Web 框架",
+    "监听端口 8072",
+    "CORS 允许 Vite 5173/5174",
+    "姓名非空，年龄 0-150 整数",
+    "内存存储，读写锁保证并发安全",
+    "必须提供 DELETE /api/users/{id}"
   ],
   "assumptions": [
-    "PostgreSQL 可用（默认 localhost:5435/ai_test）",
-    "新增图书 id 由数据库自增",
-    "不使用 internal/ 与后端 static 作为主 UI"
+    "数据采用内存存储，重启丢失",
+    "前端采用静态 HTML+JS，由后端托管",
+    "列表全量返回，暂不分页/搜索/排序",
+    "status 默认 1，取值 0/1",
+    "工程已有 book/user 骨架，本次以用户模块为主线增量补齐"
   ],
   "acceptance": [
-    "PUT /api/books/{id} 合法请求 200 且 data 字段已更新",
-    "PUT 不存在 404 NOT_FOUND；非法 id/空 title 400 VALIDATION_ERROR",
-    "PATCH /api/books/{id}/stock 发 {stock:N} 成功；发 delta 应失败或不被支持",
-    "前端列表可见编辑按钮，保存后列表显示新值",
-    "GET /health 返回 {\"status\":\"ok\"}",
-    "仓库无 internal/ 目录"
+    "GET /health 返回 HTTP 200 且响应体包含 status:ok",
+    "POST /api/users 创建合法用户返回 201 且 data 含自增 id 与时间字段",
+    "GET /api/users 返回包含已创建用户的数组",
+    "PUT /api/users/{id} 更新后 GET 单条可读到新值",
+    "DELETE /api/users/{id} 删除后再次 GET 该 id 返回 404",
+    "姓名空或年龄超出 0-150 时返回 400 且 code 为 1002",
+    "前端页面可展示用户列表并完成新增、编辑、删除且给出成功/失败提示"
   ]
 }

@@ -129,7 +129,9 @@ async def run_planner(lang: str) -> dict[str, Any]:
     for name in ("00-input.md", "01-requirements.md", "02-architecture.md", "03-database.md", "04-api.md"):
         p = docs / name
         if p.is_file():
-            doc_bits.append(f"### {name}\n{p.read_text(encoding='utf-8')[:4000]}")
+            # 接口文档保留更长，其余只取可落地摘要，缩短规划输入
+            limit = 4000 if name.startswith("04-") else 1600
+            doc_bits.append(f"### {name}\n{p.read_text(encoding='utf-8')[:limit]}")
 
     mode = "incremental" if incremental else "greenfield"
     user_msg = (

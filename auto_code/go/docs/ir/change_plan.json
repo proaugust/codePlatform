@@ -2,15 +2,31 @@
   "lang": "go",
   "mode": "incremental",
   "approved": true,
-  "summary": "以 main.go + PostgreSQL 为唯一运行入口；统一响应包装；库存只认 {stock}；业务前端为 auto_code/frontend；文档对齐；删除未接线 internal/。",
+  "summary": "在现有 Go net/http 工程上增量补齐用户模块完整 CRUD（含 DELETE /api/users/{id}）与静态前端用户列表页，保留 GET /health，满足用户硬需求「用户列表含 id/姓名/年龄等常用字段并前后端维护 CRUD」。",
   "modules": [
     {
-      "name": "main",
-      "responsibility": "路由、CORS、PG Store、统一 JSON 响应、监听 127.0.0.1:8072"
+      "name": "model",
+      "responsibility": "用户领域模型与请求 DTO，字段含 id、name、age、email、phone、status、created_at、updated_at"
     },
     {
-      "name": "frontend",
-      "responsibility": "Vue 列表编辑弹窗、updateBook PUT、updateStock 发 {stock}"
+      "name": "repository",
+      "responsibility": "内存用户仓储，map + sync.RWMutex 保证并发安全，自增 id 生成，接口化便于替换"
+    },
+    {
+      "name": "service",
+      "responsibility": "用户业务规则与输入校验（姓名非空、年龄 0-150、邮箱格式、status 0/1），统一错误语义"
+    },
+    {
+      "name": "handler",
+      "responsibility": "用户 CRUD HTTP 入口、路径参数解析、统一 JSON 响应与错误码、CORS/日志/panic 中间件、GET /health"
+    },
+    {
+      "name": "web",
+      "responsibility": "静态前端用户列表页（HTML+原生 JS+fetch），列表展示、新增/编辑表单、删除确认与成功/失败提示"
+    },
+    {
+      "name": "main",
+      "responsibility": "装配路由、中间件、静态资源托管，监听 8072"
     }
   ],
   "apis": [
@@ -21,101 +37,143 @@
     },
     {
       "method": "GET",
-      "path": "/api/books",
-      "description": "图书列表，data 为 Book 数组"
+      "path": "/api/users",
+      "description": "全量返回用户列表，data 为用户数组"
+    },
+    {
+      "method": "GET",
+      "path": "/api/users/{id}",
+      "description": "按 id 查询单个用户，不存在返回 404"
     },
     {
       "method": "POST",
-      "path": "/api/books",
-      "description": "新增图书，201，data 为 Book"
-    },
-    {
-      "method": "GET",
-      "path": "/api/books/{id}",
-      "description": "按 id 查询"
+      "path": "/api/users",
+      "description": "新增用户，校验通过返回 201 与含自增 id、时间字段的用户对象"
     },
     {
       "method": "PUT",
-      "path": "/api/books/{id}",
-      "description": "修改图书，请求体 title/author/stock"
+      "path": "/api/users/{id}",
+      "description": "全量更新用户，返回更新后的用户对象"
     },
     {
       "method": "DELETE",
-      "path": "/api/books/{id}",
-      "description": "删除图书，204"
-    },
-    {
-      "method": "PATCH",
-      "path": "/api/books/{id}/stock",
-      "description": "设置库存，请求体仅 {stock} 绝对值"
-    },
-    {
-      "method": "GET",
-      "path": "/",
-      "description": "API 占位 JSON；UI 在 Vite 5175"
+      "path": "/api/users/{id}",
+      "description": "删除用户，成功返回 {id}，不存在返回 404"
     }
   ],
   "data_model": [
     {
-      "name": "Book (PostgreSQL books)",
+      "name": "users",
       "fields": [
-        "id BIGSERIAL PK",
-        "title TEXT NOT NULL",
-        "author TEXT",
-        "stock INT >= 0",
-        "created_at / updated_at TIMESTAMPTZ"
+        "id（int64 自增主键）",
+        "name（string 非空 1-50）",
+        "age（int 0-150）",
+        "email（string 可空 ≤100 格式校验）",
+        "phone（string 可空 ≤20）",
+        "status（int 默认 1，取值 0/1）",
+        "created_at（time RFC3339）",
+        "updated_at（time RFC3339）"
       ]
     }
   ],
   "tasks": [
     {
       "id": "T1",
-      "title": "main.go 统一响应与 PG 契约",
+      "title": "补齐用户模型与内存仓储",
       "deps": [],
-      "files": ["main.go"],
+      "files": [
+        "internal/model/user.go",
+        "internal/repository/user_repository.go"
+      ],
       "acceptance": [
-        "成功响应 {code:0,message,data}；失败 {code,message,error}",
-        "PATCH stock 只认 {stock}",
-        "无对 internal 的依赖"
+        "User 结构体含 id、name、age、email、phone、status、created_at、updated_at 及 JSON tag",
+        "仓储提供 List/GetByID/Create/Update/Delete 方法，使用 sync.RWMutex 保护",
+        "Create 生成自增 id 并写入创建/更新时间，Update 刷新 updated_at",
+        "go build ./... 通过"
       ]
     },
     {
       "id": "T2",
-      "title": "Vue 库存与编辑对齐",
-      "deps": ["T1"],
+      "title": "完善用户服务层校验与错误语义",
+      "deps": [
+        "T1"
+      ],
       "files": [
-        "../frontend/src/api/client.ts",
-        "../frontend/src/views/BookListView.vue",
-        "../frontend/src/views/BookDetailView.vue"
+        "internal/service/user_service.go",
+        "internal/service/errors.go"
       ],
       "acceptance": [
-        "updateStock 发送 {stock}",
-        "列表编辑调用 PUT 后刷新"
+        "姓名空或超长、年龄不在 0-150、邮箱格式非法、status 非 0/1 时返回校验错误（code 1002）",
+        "id 不存在时返回不存在错误（code 1004）",
+        "服务层方法覆盖 List/Get/Create/Update/Delete 并被 handler 调用"
       ]
     },
     {
       "id": "T3",
-      "title": "文档与 spec 对齐 PG",
-      "deps": ["T1"],
+      "title": "实现用户 CRUD 接口与健康检查路由",
+      "deps": [
+        "T2"
+      ],
       "files": [
-        "docs/01-requirements.md",
-        "docs/02-architecture.md",
-        "docs/03-database.md",
-        "docs/04-api.md",
-        "docs/05-structure.md",
-        "docs/06-review.md",
-        "docs/ir/spec.json",
-        "docs/ir/change_plan.json"
+        "internal/handler/user_handler.go",
+        "internal/handler/response.go",
+        "internal/handler/middleware.go",
+        "main.go"
       ],
       "acceptance": [
-        "文档写明 PostgreSQL 与 main.go 唯一入口",
-        "不再以内存/internal/static 为主路径"
+        "GET /health 返回 200 且响应体含 status:ok",
+        "POST /api/users 合法请求返回 201，data 含自增 id 与时间字段",
+        "GET /api/users 返回包含已创建用户的数组",
+        "PUT /api/users/{id} 更新后 GET 单条读到新值",
+        "DELETE /api/users/{id} 删除后再次 GET 该 id 返回 404",
+        "姓名空或年龄超范围返回 400 且 code 为 1002",
+        "CORS 允许 localhost:5173/5174，服务监听 8072"
+      ]
+    },
+    {
+      "id": "T4",
+      "title": "新增静态前端用户列表页并托管",
+      "deps": [
+        "T3"
+      ],
+      "files": [
+        "web/index.html",
+        "web/app.js",
+        "web/style.css",
+        "main.go"
+      ],
+      "acceptance": [
+        "页面表格展示 id、姓名、年龄、邮箱、手机号、状态、创建时间",
+        "新增/编辑表单提交调用 POST/PUT 接口并刷新列表",
+        "删除按钮二次确认后调用 DELETE /api/users/{id} 并刷新列表",
+        "操作成功/失败有可见提示",
+        "main.go 通过 http.FileServer 托管 web/ 目录，浏览器访问根路径可打开页面"
+      ]
+    },
+    {
+      "id": "T5",
+      "title": "端到端联调与可运行验收",
+      "deps": [
+        "T4"
+      ],
+      "files": [
+        "main.go",
+        "internal/handler/user_handler.go",
+        "web/app.js"
+      ],
+      "acceptance": [
+        "go build ./... 与 go run . 启动成功，监听 8072",
+        "curl GET /health 返回 200 且含 status:ok",
+        "curl 依次验证 POST/GET/PUT/DELETE /api/users 全链路符合 04-api.md",
+        "浏览器打开前端页面完成新增、编辑、删除并看到提示"
       ]
     }
   ],
   "risks": [
-    "运行前需 PostgreSQL 可达，否则进程 Fatal",
-    "已有库若含旧 price 列，CREATE IF NOT EXISTS 不会改表结构，需人工迁移时注意",
-    "平台 codegen 仍偏好单文件 main.go，增量勿再生成 internal/"
+    "内存存储重启数据丢失，需在文档与前端提示中说明",
+    "列表全量返回，数据量大时性能受限，后续需分页",
+    "静态前端与 API 同源托管，若改用 Vite 开发需依赖 CORS 配置正确",
+    "并发写入依赖读写锁，需避免在持锁期间做耗时操作",
+    "路径参数非法与资源不存在需区分 1003/1004，避免前端提示混淆"
   ]
 }

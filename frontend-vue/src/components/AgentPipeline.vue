@@ -74,15 +74,22 @@ function nodeClass(id: NodeId): string {
   return 'node pending'
 }
 
-const statusLine = computed(() => {
-  const msg = props.pipeline.message || ''
-  const hint = (props.pipeline.repair_hint || '').trim()
-  if (props.pipeline.state === 'FAILED') {
-    const base = props.pipeline.error || msg || '失败'
-    return hint ? `${base} · ${hint}` : base
-  }
-  return msg
+const failureHeadline = computed(() => {
+  if (props.pipeline.state !== 'FAILED') return ''
+  const err = (props.pipeline.error || props.pipeline.message || '失败').trim()
+  return err.split('\n')[0]
 })
+
+const failureDetail = computed(() => {
+  if (props.pipeline.state !== 'FAILED') return ''
+  const err = (props.pipeline.error || '').trim()
+  const hint = (props.pipeline.repair_hint || '').trim()
+  const rest = err.includes('\n') ? err.split('\n').slice(1).join('\n').trim() : ''
+  if (rest) return rest
+  return hint
+})
+
+const statusLine = computed(() => props.pipeline.message || '')
 
 const recentSteps = computed(() => {
   const steps: RunPipelineStep[] = props.pipeline.steps || []
@@ -104,9 +111,14 @@ const recentSteps = computed(() => {
         <span v-if="i < NODES.length - 1" class="node-edge" aria-hidden="true" />
       </li>
     </ol>
-    <p v-if="statusLine" class="pipeline-status" :class="{ err: pipeline.state === 'FAILED' }">
-      {{ statusLine }}
+    <p
+      v-if="pipeline.state === 'FAILED' ? failureHeadline : statusLine"
+      class="pipeline-status"
+      :class="{ err: pipeline.state === 'FAILED' }"
+    >
+      {{ pipeline.state === 'FAILED' ? failureHeadline : statusLine }}
     </p>
+    <pre v-if="failureDetail" class="pipeline-error">{{ failureDetail }}</pre>
     <ul v-if="recentSteps.length" class="pipeline-trail muted">
       <li v-for="(s, i) in recentSteps" :key="`${s.state}-${s.at}-${i}`">
         {{ s.state }}<template v-if="s.message"> · {{ s.message }}</template>

@@ -184,7 +184,7 @@ def conclusion_to_chat_text(conclusion: dict[str, Any], *, task_count: int = 0) 
     """聊天气泡：只留一两句摘要，结构化字段仍写入 docs，不在此展示。"""
     _ = task_count
     summary = str(conclusion.get("summary") or "").strip() or "（见文档）"
-    return f"计划已更新：{summary}\n确认无误后可点「执行生成」写代码（不会自动启动进程）。"
+    return f"计划已更新：{summary}"
 
 
 def conclusion_to_spec_text(
@@ -245,7 +245,7 @@ def _chat_system(lang: str) -> str:
         "}\n"
         "规则：\n"
         "- 每次只问 1～2 个关键问题（目标、范围、实体、接口、非功能）。\n"
-        "- 信息已够时可 ready_to_plan=true，并在 reply 中提示用户可点「分析计划」。\n"
+        "- 信息已够时可 ready_to_plan=true，并在 reply 中提示可点「分析」看建议，或点「执行」改代码。\n"
         "- 不要一次抛出长问卷。\n"
         "- 不要编写或草拟代码。\n"
     )
@@ -277,6 +277,42 @@ def _conclude_system(lang: str) -> str:
         "- 若已有图书等业务工程，默认增量：补接口/前端操作，不要改成无关新系统。\n"
         f"{fe_rule}"
         "- 信息不足时做合理假设并写入 open_questions；scope 至少 2 条；必须隐含可提供 GET /health。\n"
+    )
+
+
+def _assess_system(lang: str) -> str:
+    stack = "Java/Spring Boot" if lang == "java" else "Go net/http"
+    return (
+        "你是实现前的核对助手。综合多轮对话（不要只看最后一句）和工程扫描，判断能不能直接改代码。"
+        "禁止输出代码或文件正文。\n"
+        f"目标栈：{stack}。\n"
+        "输出 JSON（不要 markdown 代码围栏）：\n"
+        "{\n"
+        '  "understood": "综合多轮后的需求，一两句",\n'
+        '  "suggestion": "建议怎么改：增量或从零，一句",\n'
+        '  "choices": [\n'
+        '    {"label": "短标题", "detail": "一句差异", "recommended": true}\n'
+        "  ],\n"
+        '  "block": false,\n'
+        '  "block_reason": "",\n'
+        '  "summary": "结论摘要",\n'
+        '  "goals": ["目标"],\n'
+        '  "scope": ["范围内"],\n'
+        '  "out_of_scope": [],\n'
+        '  "nfr": [],\n'
+        '  "open_questions": []\n'
+        "}\n"
+        "规则：\n"
+        "- choices 给 2～4 个做法差异，恰好一个 recommended 为 true。不要写成按钮说明。\n"
+        "- block 仅在大出入时为 true：多轮需求互相矛盾且无法合成一个实现；"
+        "会替换或删掉用户没点名的现有主业务；目标栈和当前工程不符；"
+        "关键实体或动作缺失，猜错会整批接口写错。\n"
+        "- 字段是否必填、分页、命名、有合理默认的前端范围：block 为 false，"
+        "把假设写进 suggestion 和 open_questions。\n"
+        "- 已有工程上意图清楚的增量改动：block 为 false。\n"
+        "- block 为 true 时 block_reason 写清冲突的两方。不要写「请再点执行」。\n"
+        "- summary/scope 必须体现全部用户原话，不能只用更早摘要覆盖最新一句。\n"
+        "- scope 至少 2 条；隐含 GET /health。\n"
     )
 
 
@@ -511,39 +547,274 @@ async def conclude(lang: str) -> dict[str, Any]:
     return {"elicitation": data}
 
 
+def _as_bool(value: Any) -> bool:
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, (int, float)):
+        return value != 0
+    if isinstance(value, str):
+        return value.strip().lower() in {"1", "true", "yes", "y", "是"}
+    return False
+
+
+def _normalize_choices(raw: Any) -> list[dict[str, Any]]:
+    items: list[dict[str, Any]] = []
+    if isinstance(raw, list):
+        for choice in raw:
+            if isinstance(choice, str) and choice.strip():
+                items.append({"label": choice.strip(), "detail": "", "recommended": False})
+                continue
+            if not isinstance(choice, dict):
+                continue
+            label = str(choice.get("label") or choice.get("title") or "").strip()
+            if not label:
+                continue
+            items.append(
+                {
+                    "label": label,
+                    "detail": str(choice.get("detail") or "").strip(),
+                    "recommended": _as_bool(choice.get("recommended")),
+                }
+            )
+    items = items[:4]
+    if not items:
+        return items
+    recommended = [i for i, item in enumerate(items) if item["recommended"]]
+    if not recommended:
+        items[0]["recommended"] = True
+    else:
+        keep = recommended[0]
+        for i, item in enumerate(items):
+            item["recommended"] = i == keep
+    return items
+
+
+def advice_to_chat_text(assessment: dict[str, Any], *, for_execute: bool) -> str:
+    """分析气泡：理解、建议、可选项。执行被拦住时先写冲突，不提示再点一次。"""
+    lines: list[str] = []
+    if assessment.get("block"):
+        if for_execute:
+            lines.append("先停一下，还没改代码。多轮对话和现有工程对不上，继续写会整批偏掉。")
+        else:
+            lines.append("有明显冲突。这次只给出分析，没有改代码。")
+        reason = str(assessment.get("block_reason") or "").strip()
+        if reason:
+            lines.append(f"冲突：{reason}")
+    lines.append(f"理解：{assessment.get('understood') or '（无）'}")
+    lines.append(f"建议：{assessment.get('suggestion') or '（无）'}")
+    choices = assessment.get("choices") or []
+    if choices:
+        lines.append("可选：")
+        for i, choice in enumerate(choices, 1):
+            mark = "（推荐）" if choice.get("recommended") else ""
+            detail = str(choice.get("detail") or "").strip()
+            tail = f" — {detail}" if detail else ""
+            lines.append(f"{i}. {mark}{choice.get('label')}{tail}")
+    return "\n".join(lines)
+
+
+def _dialogue_for_assess(data: dict[str, Any]) -> str:
+    """滚动摘要 + 多轮原文。过长时丢掉最早的几条，保留最近对话。"""
+    directives = _latest_user_directives(data, limit=8)
+    summary = str(data.get("rolling_summary") or "").strip()
+    kept = list(data.get("messages") or [])
+    while len(kept) > 8 and sum(len(str(m.get("content") or "")) for m in kept) > 8000:
+        kept = kept[1:]
+    parts: list[str] = []
+    if directives:
+        parts.append("## 用户原话（多轮，后说的优先）\n" + "\n".join(f"- {d}" for d in directives))
+    if summary:
+        parts.append(f"## 更早对话摘要\n{summary}")
+    if kept:
+        history = "\n".join(f"{m.get('role')}: {m.get('content')}" for m in kept)
+        parts.append(f"## 对话\n{history}")
+    return "\n\n".join(parts) if parts else "（尚无对话）"
+
+
+def _scan_brief(lang: str) -> str:
+    """本地扫一眼工程，不写业务代码、不写文档。"""
+    from backend.services.structure import scan_project
+
+    scan = scan_project(lang).to_dict()
+    lines = [f"lang={scan.get('lang')} has_code={scan.get('has_code')}"]
+    apis = scan.get("apis") or []
+    if apis:
+        lines.append("apis:")
+        for api in apis[:20]:
+            lines.append(f"- {api.get('method') or '*'} {api.get('path') or '/'}")
+    tree = scan.get("tree") or []
+    if tree:
+        lines.append("tree:")
+        lines.extend(f"- {item}" for item in tree[:30])
+    notes = scan.get("notes") or []
+    if notes:
+        lines.append("notes: " + "; ".join(str(note) for note in notes[:6]))
+    return "\n".join(lines)[:4000]
+
+
+async def _append_user_note(lang: str, data: dict[str, Any], content: str | None, *, mode: str) -> dict[str, Any]:
+    text = (content or "").strip()
+    if text and _is_useless_message(text):
+        text = ""
+    messages: list[dict[str, Any]] = list(data.get("messages") or [])
+    if text:
+        if _user_turn_count(messages) >= get_max_turns():
+            await _close_session(lang, data, reason=f"已达 {get_max_turns()} 轮")
+            raise ElicitorError(f"已达最大轮数 {get_max_turns()}，会话已关闭并总结，请新开窗口")
+        messages.append({"role": "user", "content": text, "at": _now(), "mode": mode})
+        data["messages"] = messages
+    if not messages and not str(data.get("rolling_summary") or "").strip():
+        raise ElicitorError("请先描述需求，再点「分析」或「执行」")
+    return data
+
+
+async def _assess(lang: str, data: dict[str, Any]) -> dict[str, Any]:
+    """一次模型调用：读多轮对话 + 本地扫描，判断有没有大出入。"""
+    user_msg = f"{_dialogue_for_assess(data)}\n\n## 工程扫描（本地，未改代码）\n{_scan_brief(lang)}\n"
+    try:
+        raw = await chat_completion(system=_assess_system(lang), user=user_msg)
+        obj = extract_json_object(raw)
+    except (LlmError, ValueError) as e:
+        raise ElicitorError(f"核对对话失败: {e}") from e
+    if not isinstance(obj, dict):
+        raise ElicitorError("核对对话失败: 模型没有返回 JSON 对象")
+    if not str(obj.get("summary") or "").strip():
+        obj = dict(obj)
+        obj["summary"] = str(obj.get("understood") or "").strip()
+    conclusion = _parse_conclusion(obj)
+    understood = str(obj.get("understood") or conclusion["summary"]).strip()
+    suggestion = str(obj.get("suggestion") or "").strip() or understood
+    block = _as_bool(obj.get("block"))
+    reason = str(obj.get("block_reason") or "").strip()
+    if block and not reason:
+        reason = "多轮需求或与现有工程不一致，需要先定方向。"
+    if not block:
+        reason = ""
+    logger.info("核对完成 lang=%s block=%s", lang, block)
+    return {
+        "understood": understood,
+        "suggestion": suggestion,
+        "choices": _normalize_choices(obj.get("choices")),
+        "block": block,
+        "block_reason": reason,
+        "conclusion": conclusion,
+    }
+
+
+def _advice_analyze(lang: str, summary: str) -> dict[str, Any]:
+    from backend.services.analyze import docs_dir
+
+    return {
+        "lang": lang,
+        "docs_root": str(docs_dir(lang)),
+        "files": [],
+        "run_state": "ADVICE",
+        "plan_approved": False,
+        "plan_summary": (summary or "")[:500],
+        "task_count": 0,
+    }
+
+
+async def _store_assistant(
+    lang: str,
+    data: dict[str, Any],
+    reply: str,
+    *,
+    mode: str,
+    plan_ready: bool,
+    status: str,
+) -> dict[str, Any]:
+    messages = list(data.get("messages") or [])
+    messages.append({"role": "assistant", "content": reply, "at": _now(), "mode": mode})
+    data["messages"] = messages
+    data["plan_ready"] = plan_ready
+    data["status"] = status
+    data["updated_at"] = _now()
+    await _compress_messages(data)
+    if _user_turn_count(list(data.get("messages") or [])) >= get_max_turns():
+        ir.write_elicitation(lang, data)
+        closed = await _close_session(lang, data, reason=f"已达 {get_max_turns()} 轮")
+        return closed
+    ir.write_elicitation(lang, data)
+    return data
+
+
+async def _materialize_plan(lang: str, data: dict[str, Any], merged: dict[str, Any]) -> dict[str, Any]:
+    """把已核对的结论写成 docs 和 change_plan。不追加确认文案。"""
+    from backend.services.analyze import AnalyzeError, analyze_requirements
+
+    data["conclusion"] = merged
+    spec_text = conclusion_to_spec_text(
+        merged,
+        rolling_summary=str(data.get("rolling_summary") or ""),
+        user_directives=_latest_user_directives(data),
+    )
+    try:
+        return await analyze_requirements(lang, spec_text)
+    except AnalyzeError as e:
+        raise ElicitorError(f"分析计划失败: {e}") from e
+
+
+def _approve_plan_for_execute(lang: str) -> dict[str, Any]:
+    """核对已通过且用户点了执行：批准 change_plan，不再停在未批准。"""
+    plan = ir.read_change_plan(lang)
+    if not plan:
+        raise ElicitorError("核对通过，但没有 change_plan，无法生成")
+    if not plan.get("approved"):
+        plan["approved"] = True
+        ir.write_change_plan(lang, plan)
+    return plan
+
+
+async def _finish_advice(lang: str, data: dict[str, Any]) -> dict[str, Any]:
+    assessment = await _assess(lang, data)
+    data["conclusion"] = assessment["conclusion"]
+    reply = advice_to_chat_text(assessment, for_execute=False)
+    before = data.get("status")
+    data = await _store_assistant(
+        lang,
+        data,
+        reply,
+        mode="plan",
+        plan_ready=False,
+        status="drafting",
+    )
+    closed = (data.get("status") or "") == "closed" and before != "closed"
+    return {
+        "elicitation": data,
+        "analyze": _advice_analyze(lang, str(assessment.get("understood") or "")),
+        "plan_ready": False,
+        "session_closed": closed,
+    }
+
+
 async def run_plan(
     lang: str,
     *,
     content: str | None = None,
     conclusion: dict[str, Any] | None = None,
+    mode: str = "full",
 ) -> dict[str, Any]:
-    """分析计划：更新结论 → analyze/docs/change_plan，不写业务代码。"""
-    from backend.services.analyze import AnalyzeError, analyze_requirements
+    """advice：一次核对，只出建议。full：写 docs/change_plan，不写业务代码。"""
+    mode_name = (mode or "full").strip().lower()
+    if mode_name not in {"advice", "full"}:
+        raise ElicitorError("mode 只能是 advice 或 full")
 
     data = get_or_create_elicitation(lang)
     _ensure_open(data)
+    note = (content or "").strip()
+    if note and _is_useless_message(note):
+        note = ""
+    data = await _append_user_note(lang, data, note, mode="plan")
+    ir.write_elicitation(lang, data)
+    if mode_name == "advice":
+        return await _finish_advice(lang, data)
 
-    text = (content or "").strip()
-    if text and _is_useless_message(text):
-        # 分析计划时忽略无意义附言，不写入、不额外占轮次
-        text = ""
-    messages: list[dict[str, Any]] = list(data.get("messages") or [])
-    if text:
-        if _user_turn_count(messages) >= get_max_turns():
-            data = await _close_session(lang, data, reason=f"已达 {get_max_turns()} 轮")
-            raise ElicitorError(f"已达最大轮数 {get_max_turns()}，会话已关闭并总结，请新开窗口")
-        messages.append({"role": "user", "content": text, "at": _now(), "mode": "plan"})
-        data["messages"] = messages
-
-    if not messages and not str(data.get("rolling_summary") or "").strip() and not conclusion:
-        raise ElicitorError("请先聊天描述需求，再点「分析计划」")
-
-    # 结论：优先前端编辑稿；否则从对话生成
+    existing = data.get("conclusion") if isinstance(data.get("conclusion"), dict) else None
     if conclusion and str(conclusion.get("summary") or "").strip():
-        merged = _merge_conclusion(
-            data.get("conclusion") if isinstance(data.get("conclusion"), dict) else {},
-            conclusion,
-        )
+        merged = _merge_conclusion(existing or {}, conclusion)
+    elif not note and existing and str(existing.get("summary") or "").strip():
+        merged = existing
     else:
         user_msg = f"{_context_block(data)}\n\n请输出结论 JSON（用于制定变更计划）。"
         try:
@@ -553,18 +824,7 @@ async def run_plan(
         except (LlmError, ValueError) as e:
             raise ElicitorError(f"分析计划：整理结论失败: {e}") from e
 
-    data["conclusion"] = merged
-    directives = _latest_user_directives(data)
-    spec_text = conclusion_to_spec_text(
-        merged,
-        rolling_summary=str(data.get("rolling_summary") or ""),
-        user_directives=directives,
-    )
-    try:
-        analyze_result = await analyze_requirements(lang, spec_text)
-    except AnalyzeError as e:
-        raise ElicitorError(f"分析计划失败: {e}") from e
-
+    analyze_result = await _materialize_plan(lang, data, merged)
     plan = ir.read_change_plan(lang) or {}
     last_plan = {
         "summary": str(plan.get("summary") or merged.get("summary") or "").strip(),
@@ -572,39 +832,21 @@ async def run_plan(
         "at": _now(),
     }
     reply = conclusion_to_chat_text(merged, task_count=int(last_plan["task_count"]))
-    messages = list(data.get("messages") or [])
-    messages.append({"role": "assistant", "content": reply, "at": _now(), "mode": "plan"})
-    data["messages"] = messages
     data["last_plan"] = last_plan
-    data["plan_ready"] = True
-    data["status"] = "planned"
-    data["updated_at"] = _now()
-
-    await _compress_messages(data)
-    if _user_turn_count(list(data.get("messages") or [])) >= get_max_turns():
-        # 计划完成后再关：先落盘计划结果
-        ir.write_elicitation(lang, data)
-        data = await _close_session(lang, data, reason=f"已达 {get_max_turns()} 轮")
-        return {
-            "elicitation": data,
-            "analyze": analyze_result,
-            "plan_ready": False,
-            "last_plan": last_plan,
-            "session_closed": True,
-        }
-
-    ir.write_elicitation(lang, data)
+    before = data.get("status")
+    data = await _store_assistant(lang, data, reply, mode="plan", plan_ready=True, status="planned")
+    closed = (data.get("status") or "") == "closed" and before != "closed"
     return {
         "elicitation": data,
         "analyze": analyze_result,
-        "plan_ready": True,
+        "plan_ready": False if closed else True,
         "last_plan": last_plan,
-        "session_closed": False,
+        "session_closed": closed,
     }
 
 
-async def run_execute(lang: str) -> dict[str, Any]:
-    """执行生成：必须先有计划；生成/修改代码，不自动启动。"""
+async def run_execute(lang: str, content: str | None = None) -> dict[str, Any]:
+    """先核对多轮对话。有大出入就停下并写出分析；没有则写文档并生成代码，不插入确认文案。"""
     from backend.services.codegen import CodegenError
     from backend.services.frontend_codegen import FRONTEND_PORT
     from backend.services.orchestrator import OrchestratorError, run_generate
@@ -612,12 +854,32 @@ async def run_execute(lang: str) -> dict[str, Any]:
 
     data = get_or_create_elicitation(lang)
     _ensure_open(data)
+    note = (content or "").strip()
+    if note and _is_useless_message(note):
+        note = ""
+    data = await _append_user_note(lang, data, note, mode="execute")
+    ir.write_elicitation(lang, data)
+    assessment = await _assess(lang, data)
+    if assessment["block"]:
+        data["conclusion"] = assessment["conclusion"]
+        reply = advice_to_chat_text(assessment, for_execute=True)
+        data = await _store_assistant(
+            lang,
+            data,
+            reply,
+            mode="plan",
+            plan_ready=False,
+            status="drafting",
+        )
+        return {"elicitation": data, "generate": None, "smoke": None, "stopped": True}
 
-    plan = ir.read_change_plan(lang)
-    if not data.get("plan_ready") and not (plan and plan.get("approved")):
-        raise ElicitorError("请先点「分析计划」再执行生成")
-    if not plan:
-        raise ElicitorError("尚无 change_plan，请先「分析计划」")
+    await _materialize_plan(lang, data, assessment["conclusion"])
+    plan = _approve_plan_for_execute(lang)
+    data["last_plan"] = {
+        "summary": str(plan.get("summary") or assessment["conclusion"].get("summary") or "").strip(),
+        "task_count": len(plan.get("tasks") or []),
+        "at": _now(),
+    }
 
     # 执行前停前端，避免清空 frontend/node_modules 时 WinError 5
     try:
@@ -644,16 +906,9 @@ async def run_execute(lang: str) -> dict[str, Any]:
     if fe_err and not fe_ok:
         reply += f" 前端错误：{fe_err[:200]}。"
     reply += f" 冒烟：{smoke.get('message') or '未执行'}。"
-    reply += " 请用「运行」页启动后端/前端；可继续聊天后再次「分析计划」做迭代。"
-    messages = list(data.get("messages") or [])
-    messages.append({"role": "assistant", "content": reply, "at": _now(), "mode": "execute"})
-    data["messages"] = messages
-    data["status"] = "planned"
-    data["plan_ready"] = True  # 允许同计划再执行；新聊天会清掉
-    data["updated_at"] = _now()
-    await _compress_messages(data)
-    ir.write_elicitation(lang, data)
-    return {"elicitation": data, "generate": gen, "smoke": smoke}
+    reply += " 请用「运行」页启动后端/前端；可继续聊天后再次点「执行」。"
+    data = await _store_assistant(lang, data, reply, mode="execute", plan_ready=True, status="planned")
+    return {"elicitation": data, "generate": gen, "smoke": smoke, "stopped": False}
 
 
 async def confirm(lang: str, conclusion: dict[str, Any] | None = None) -> dict[str, Any]:

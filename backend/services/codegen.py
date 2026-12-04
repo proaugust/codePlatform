@@ -69,6 +69,11 @@ def _file_system_prompt(lang: str, port: int, *, incremental: bool) -> str:
         if incremental
         else "Greenfield batch: output complete file sources for the requested paths only."
     )
+    if incremental:
+        mode += (
+            " If several files are requested together, keep shared signatures consistent "
+            "(callers and helpers such as writeSuccess/writeError/ServiceError must match)."
+        )
     return (
         "You are a code generation engine. Output a single JSON object only, no markdown.\n"
         "Schema:\n"
@@ -138,6 +143,7 @@ def _write_files(
     allow_paths: set[str] | None = None,
 ) -> list[str]:
     written: list[str] = []
+    skipped: list[str] = []
     for item in files:
         if not isinstance(item, dict):
             continue
@@ -151,13 +157,15 @@ def _write_files(
             # 允许大小写/前缀微调：若 allow 含同名文件则放行
             if not any(rel_s.endswith(a) or a.endswith(rel_s) for a in allow_paths):
                 logger.warning("跳过非目标路径: %s", rel_s)
+                skipped.append(rel_s)
                 continue
         dest = root / rel
         dest.parent.mkdir(parents=True, exist_ok=True)
         dest.write_text(content, encoding="utf-8", newline="\n")
         written.append(rel_s)
     if not written:
-        raise CodegenError("LLM 未返回任何有效文件")
+        extra = f"，返回路径不在本批目标内: {skipped}" if skipped else ""
+        raise CodegenError(f"LLM 未返回任何有效文件{extra}")
     return written
 
 
@@ -320,18 +328,22 @@ async def _generate_file_batch(
     final_spec: str,
     plan: dict[str, Any] | None,
     incremental: bool,
+    allow_paths: set[str] | None = None,
 ) -> list[str]:
-    allow = set(paths)
+    allow = allow_paths if allow_paths is not None else set(paths)
     existing_bits = []
     for p in paths:
         existing_bits.append(f"### {p}\n```\n{_read_existing_snippet(root, p)}\n```")
     plan_bits = ""
-    if plan:
+    if plan and not incremental:
         plan_bits = (
             f"\nChange Plan summary: {plan.get('summary')}\n"
             f"APIs: {plan.get('apis')}\n"
             f"Tasks touching these files: {[t for t in (plan.get('tasks') or []) if isinstance(t, dict)]}\n"
         )
+    elif plan:
+        # 修复/增量：摘要即可，完整 tasks 已在 spec 里，避免每文件再塞一遍
+        plan_bits = f"\nChange Plan summary: {plan.get('summary')}\n"
     user = (
         f"Language: {lang}\nPort: {port}\nMode: {'incremental' if incremental else 'greenfield'}\n"
         f"Generate ONLY these paths: {paths}\n\n"
@@ -394,8 +406,9 @@ async def generate_project(
         final_spec = raw_spec
 
     if repair_mode:
-        # 修复轮：砍掉冗长 docs，优先靠 repair hints + 当前文件
-        final_spec = (raw_spec or doc_spec or final_spec)[:4000]
+        # 修复提示在 spec 末尾，超长时保留尾部，避免编译错误被截掉
+        text = raw_spec or doc_spec or final_spec
+        final_spec = text[-5000:] if len(text) > 5000 else text
 
     written: list[str] = []
     if repair_mode:
@@ -403,18 +416,27 @@ async def generate_project(
         if not targets:
             raise CodegenError("修复模式未解析到目标文件")
         logger.info("定点修复 lang=%s files=%d targets=%s", lang, len(targets), targets)
-        for batch in _chunked(targets, 1):
-            written.extend(
-                await _generate_file_batch(
-                    lang=lang,
-                    port=port,
-                    root=root,
-                    paths=batch,
-                    final_spec=final_spec,
-                    plan=plan,
-                    incremental=True,
+        # 整批目标都允许写入：模型常把上一批的 helper 一起返回，不能因不在当前 3 个路径里丢掉
+        allow = set(targets)
+        for batch in _chunked(targets, 3):
+            try:
+                written.extend(
+                    await _generate_file_batch(
+                        lang=lang,
+                        port=port,
+                        root=root,
+                        paths=batch,
+                        final_spec=final_spec,
+                        plan=plan,
+                        incremental=True,
+                        allow_paths=allow,
+                    )
                 )
-            )
+            except CodegenError as e:
+                if written and "未返回任何有效文件" in str(e):
+                    logger.warning("修复批次无有效文件，沿用已写入: %s", e)
+                    continue
+                raise
     elif incremental:
         targets = _plan_target_files(plan)
         if not targets:
@@ -422,7 +444,7 @@ async def generate_project(
         if not targets:
             raise CodegenError("增量模式未找到可修改的目标文件")
         logger.info("增量生成 lang=%s files=%d", lang, len(targets))
-        for batch in _chunked(targets, 1):  # 每文件一次，降低 JSON 体积
+        for batch in _chunked(targets, 3):
             written.extend(
                 await _generate_file_batch(
                     lang=lang,

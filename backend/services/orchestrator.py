@@ -11,7 +11,7 @@ from backend.services.agents.coder import run_coder
 from backend.services.agents.planner import PlannerError, run_planner
 from backend.services.agents.repo_intel import run_repo_intel
 from backend.services.agents.requirements import RequirementsError, run_requirements
-from backend.services.agents.validator import run_validator
+from backend.services.agents.validator import compiler_excerpt, run_validator
 from backend.services.analyze import docs_dir, read_docs
 from backend.services.codegen import CodegenError, SUPPORTED_LANGS
 from backend.services.frontend_codegen import FrontendCodegenError, generate_frontend
@@ -38,6 +38,20 @@ class OrchestratorError(RuntimeError):
     pass
 
 
+def _fail_validation(lang: str, headline: str, hints: str) -> None:
+    """把编译器原文写入 run.error / repair_hint，再抛给接口。"""
+    excerpt = compiler_excerpt(hints)
+    detail = headline if not excerpt else f"{headline}\n{excerpt}"
+    _set_run(
+        lang,
+        "FAILED",
+        error=detail,
+        repair_hint=excerpt or None,
+        validation_ok=False,
+    )
+    raise OrchestratorError(detail)
+
+
 def _now() -> str:
     return datetime.now(timezone.utc).isoformat()
 
@@ -45,7 +59,8 @@ def _now() -> str:
 def _default_message(state: str, *, repair_attempt: int | None = None, error: str | None = None) -> str:
     base = _STATE_MESSAGES.get(state, state)
     if state == "FAILED" and error:
-        return f"{base}：{error[:200]}"
+        headline = str(error).splitlines()[0][:200]
+        return f"{base}：{headline}"
     if repair_attempt is not None and repair_attempt > 0 and state in {"CODE", "VALIDATE"}:
         return f"{base} · 修复第 {repair_attempt} 轮"
     return base
@@ -117,6 +132,7 @@ def _set_run(lang: str, state: str, **extra: Any) -> dict[str, Any]:
             "message": message,
             "error": data.get("error"),
             "repair_attempt": data.get("repair_attempt"),
+            "repair_hint": data.get("repair_hint") if state == "FAILED" else None,
             "updated_at": now,
             "steps": steps,
         },
@@ -133,19 +149,7 @@ def get_run_status(lang: str) -> dict[str, Any]:
     validation = ir.read_validation(lang)
     steps = run.get("steps") if isinstance(run.get("steps"), list) else []
     repair_hints = str((validation or {}).get("repair_hints") or "")
-    repair_hint_short = ""
-    if repair_hints:
-        # 给前端状态栏：优先 stderr 摘要
-        for line in repair_hints.splitlines():
-            s = line.strip()
-            if not s or s.startswith("command:") or s.startswith("returncode:") or s.startswith("stdout:"):
-                continue
-            if s.startswith("stderr:"):
-                continue
-            repair_hint_short = s
-            break
-        if not repair_hint_short:
-            repair_hint_short = repair_hints[:240]
+    repair_hint_short = compiler_excerpt(repair_hints) or None
     return {
         "lang": lang,
         "state": run.get("state", "INIT"),
@@ -161,7 +165,7 @@ def get_run_status(lang: str) -> dict[str, Any]:
         "task_count": len((plan or {}).get("tasks") or []),
         "validation_ok": (validation or {}).get("ok"),
         "repair_count": (validation or {}).get("repair_count", 0),
-        "repair_hint": repair_hint_short[:320] if repair_hint_short else None,
+        "repair_hint": repair_hint_short,
         "repair_files": list((validation or {}).get("repair_files") or []),
         "ir_dir": str(ir.ir_dir(lang)),
         "run": run,
@@ -368,28 +372,18 @@ async def run_generate(
             hints_fp = hashlib.sha256(hints.encode("utf-8")).hexdigest() if hints else ""
             # 连续两轮完全相同的编译错误 → 早停，避免空转烧 token
             if prev_hints_fp is not None and hints_fp and hints_fp == prev_hints_fp:
-                snippet = hints[:400]
-                _set_run(
+                _fail_validation(
                     lang,
-                    "FAILED",
-                    error=f"校验连续相同失败，已早停（第 {attempt} 轮）",
-                    validation_ok=False,
-                )
-                raise OrchestratorError(
-                    f"校验连续相同失败，已早停以避免浪费 token：{snippet}"
+                    f"校验连续相同失败，已早停（第 {attempt} 轮）",
+                    hints,
                 )
             prev_hints_fp = hints_fp or prev_hints_fp
 
             if attempt >= max_repairs:
-                _set_run(
+                _fail_validation(
                     lang,
-                    "FAILED",
-                    error=f"校验失败且已达最大修复次数 {max_repairs}",
-                    validation_ok=False,
-                )
-                raise OrchestratorError(
-                    f"校验失败且已达最大修复次数 {max_repairs}："
-                    f"{hints[:500]}"
+                    f"校验失败且已达最大修复次数 {max_repairs}",
+                    hints,
                 )
             repair_hints = hints or "编译失败，请修复报错文件（可同包补 helper）。"
             files = validation.get("repair_files")

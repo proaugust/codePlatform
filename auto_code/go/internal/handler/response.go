@@ -10,12 +10,14 @@ import (
 	"example.com/autocode/internal/service"
 )
 
-type apiResponse struct {
+type Response struct {
 	Code    int    `json:"code"`
 	Message string `json:"message"`
 	Error   string `json:"error,omitempty"`
 	Data    any    `json:"data,omitempty"`
 }
+
+type apiResponse = Response
 
 func writeJSON(w http.ResponseWriter, status int, v interface{}) {
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
@@ -26,16 +28,29 @@ func writeJSON(w http.ResponseWriter, status int, v interface{}) {
 }
 
 func writeSuccess(w http.ResponseWriter, status int, message string, data any) {
-	writeJSON(w, status, apiResponse{Code: 0, Message: message, Data: data})
+	writeJSON(w, status, Response{Code: 0, Message: message, Data: data})
 }
 
 func writeError(w http.ResponseWriter, err error) {
+	writeServiceError(w, err)
+}
+
+func writeInternalError(w http.ResponseWriter) {
+	writeJSON(w, http.StatusInternalServerError, Response{
+		Code:    http.StatusInternalServerError,
+		Message: "internal server error",
+		Error:   "internal_error",
+	})
+}
+
+func writeServiceError(w http.ResponseWriter, err error) {
 	var ae *service.ApiError
 	if !errors.As(err, &ae) {
 		log.Printf("internal error: %v", err)
-		ae = service.ErrInternal
+		writeInternalError(w)
+		return
 	}
-	writeJSON(w, ae.Status, apiResponse{Code: ae.Status, Message: ae.Message, Error: ae.Code})
+	writeJSON(w, ae.Status, Response{Code: ae.Status, Message: ae.Message, Error: ae.Code})
 }
 
 func parseID(r *http.Request) (int64, error) {

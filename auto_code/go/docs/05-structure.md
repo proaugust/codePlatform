@@ -8,27 +8,67 @@
 - 路径：`go.mod`
 - module：`example.com/autocode`
 - go：`1.22`
-- 依赖：`github.com/jackc/pgx/v5`（PostgreSQL）
 
-## 源码（分层）
+## 三层路径
 
-- `main.go`：组装 repository → service → handler，监听 `127.0.0.1:8072`
-- `internal/model`：`Book` 与请求体
-- `internal/repository`：PostgreSQL 访问与建表
-- `internal/service`：校验与业务错误
-- `internal/handler`：HTTP 路由、统一 JSON 响应、CORS
+### Handler
 
-## 配套前端
+- `internal/handler/book_handler.go`
+- `internal/handler/middleware.go`
+- `internal/handler/response.go`
+- `internal/handler/user_handler.go`
 
-- `auto_code/frontend`（与 go 同级），端口 5175
+### Service
+
+- `internal/service/book_service.go`
+- `internal/service/errors.go`
+- `internal/service/user_service.go`
+
+### Repository
+
+- `internal/repository/book_repository.go`
+- `internal/repository/user_repository.go`
+
+### 源码路径摘要
+
+- `internal/handler/book_handler.go`
+- `internal/handler/middleware.go`
+- `internal/handler/response.go`
+- `internal/handler/user_handler.go`
+- `internal/model/book.go`
+- `internal/model/user.go`
+- `internal/repository/book_repository.go`
+- `internal/repository/user_repository.go`
+- `internal/service/book_service.go`
+- `internal/service/errors.go`
+- `internal/service/user_service.go`
+- `main.go`
 
 ## API 面
 
-- `GET /health`
-- `GET /api/books`
-- `POST /api/books`
-- `GET /api/books/{id}`
-- `PUT /api/books/{id}`
-- `DELETE /api/books/{id}`
-- `PATCH /api/books/{id}/stock`
-- `GET /`
+- `* GET /health` — `internal/handler/book_handler.go`
+- `* GET /api/books` — `internal/handler/book_handler.go`
+- `* POST /api/books` — `internal/handler/book_handler.go`
+- `* GET /api/books/{id}` — `internal/handler/book_handler.go`
+- `* PUT /api/books/{id}` — `internal/handler/book_handler.go`
+- `* DELETE /api/books/{id}` — `internal/handler/book_handler.go`
+- `* PATCH /api/books/{id}/stock` — `internal/handler/book_handler.go`
+- `* GET /{$}` — `internal/handler/book_handler.go`
+- `GET /health` — `internal/handler/book_handler.go`
+- `GET /api/books` — `internal/handler/book_handler.go`
+- `POST /api/books` — `internal/handler/book_handler.go`
+- `GET /api/books/{id}` — `internal/handler/book_handler.go`
+- `PUT /api/books/{id}` — `internal/handler/book_handler.go`
+- `DELETE /api/books/{id}` — `internal/handler/book_handler.go`
+- `PATCH /api/books/{id}/stock` — `internal/handler/book_handler.go`
+- `GET /{$}` — `internal/handler/book_handler.go`
+- `* GET /api/users` — `internal/handler/user_handler.go`
+- `* POST /api/users` — `internal/handler/user_handler.go`
+- `* GET /api/users/{id}` — `internal/handler/user_handler.go`
+- `* PUT /api/users/{id}` — `internal/handler/user_handler.go`
+- `* DELETE /api/users/{id}` — `internal/handler/user_handler.go`
+- `GET /api/users` — `internal/handler/user_handler.go`
+- `POST /api/users` — `internal/handler/user_handler.go`
+- `GET /api/users/{id}` — `internal/handler/user_handler.go`
+- `PUT /api/users/{id}` — `internal/handler/user_handler.go`
+- `DELETE /api/users/{id}` — `internal/handler/user_handler.go`

@@ -1,29 +1,36 @@
-# 图书管理修改功能增量需求
+# 总需求
 
 ## 背景
-现有 Go net/http 图书管理 API 已具备列表、新增、删除与库存调整能力，但「修改图书」闭环曾缺失。业务前端为共用 Vue（`auto_code/frontend`，端口 5175）。数据持久化使用 PostgreSQL。
+在既有 Go 标准库 net/http 工程（module `example.com/autocode`，端口 8072）基础上，增量实现「用户列表管理」能力。工程已存在 book/user 相关三层骨架，本次以用户模块为主线补齐完整 CRUD 与前端操作界面，不重构为无关新系统。
 
 ## 目标
-1. 后端提供可用的修改图书接口 `PUT /api/books/{id}`，按路径 id 更新 title、author、stock。
-2. 前端图书列表每行提供可见「编辑」按钮，弹窗预填表单，保存后调用 PUT 并刷新列表。
-3. 库存调整接口 `PATCH /api/books/{id}/stock` 只认绝对值 `{ "stock": N }`。
+- 后端提供用户完整 CRUD：列表、按 id 查询、新增、更新、删除，字段至少含 id、姓名、年龄及常用字段（邮箱、手机号、状态、创建/更新时间）。
+- 前端提供用户列表页面：列表展示、新增表单、编辑表单、删除操作，操作有成功/失败反馈。
+- 保留并暴露 `GET /health` 返回 `{"status":"ok"}`。
 
 ## 范围
-### 后端（入口：`main.go`，`go run .`）
-- `PUT /api/books/{id}`：请求体 title、author、stock；id 以路径为准。
-- 成功返回统一包装 `{code:0,message,data}`；失败 `{code:<http>,message,error:<码>}`。
-- 保留 GET/POST/DELETE 图书接口、`PATCH .../stock`、`GET /health`。
-- 监听 `127.0.0.1:8072`；CORS 允许 5173–5175。
-- 存储：PostgreSQL（`pgx`），默认 `DATABASE_URL` 或 `postgresql://postgres:postgres@localhost:5435/ai_test`。
+### 后端
+- 用户 CRUD 接口（含 `DELETE /api/users/{id}`）。
+- 输入校验：姓名非空且长度受限；年龄为 0-150 整数；邮箱格式校验（可空）。
+- 结构化 JSON 响应与统一错误码。
+- CORS 允许 Vite 开发端口 5173/5174。
 
 ### 前端
-- 目录：`auto_code/frontend`（Vite 5175），非后端 static 托管。
-- 列表「编辑」弹窗 + `updateBook` / 库存只发 `{stock}`。
+- 用户列表页：表格展示 id、姓名、年龄、邮箱、手机号、状态、创建时间。
+- 新增/编辑弹窗或表单，提交调用对应接口。
+- 每行删除按钮，二次确认后调用 `DELETE /api/users/{id}`。
+- 操作成功/失败提示（toast 或行内提示）。
+- 前端采用简单静态 HTML+JS（假设工程无既有前端框架），由后端静态托管或独立静态文件目录提供。
 
 ## 非功能
-- Web 框架：Go 标准库 `net/http`；允许 `jackc/pgx` 访问 PostgreSQL。
-- 统一 JSON 错误码：`VALIDATION_ERROR`、`NOT_FOUND`、`INTERNAL_ERROR`。
+- 仅使用 Go 标准库 net/http，不引入第三方 Web 框架。
+- 数据持久化：内存存储（假设），进程重启数据丢失，接口层与仓储层解耦以便后续替换。
+- 列表全量返回，暂不分页、搜索、排序（假设，后续扩展）。
+- 代码分层清晰：handler / service / repository / model。
+- 并发安全：内存仓储使用读写锁保护。
 
-## 假设
-- 唯一运行入口为 `main.go`（无 `internal/` 分层包）。
-- 新增图书 id 由数据库自增生成。
+## 不在范围
+- 用户认证、授权、权限体系。
+- 多租户与组织架构。
+- 数据库迁移、分库分表。
+- 与用户无关的其他业务模块改造。
