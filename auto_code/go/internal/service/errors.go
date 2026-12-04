@@ -21,15 +21,16 @@ var (
 	ErrInternal   = &ApiError{http.StatusInternalServerError, "INTERNAL_ERROR", "服务内部错误"}
 
 	// 用户模块错误码（与 04-api.md 汇总表一致）
-	ErrUserNameEmpty     = &ApiError{http.StatusBadRequest, "1002", "姓名不能为空"}
-	ErrUserNameTooLong   = &ApiError{http.StatusBadRequest, "1002", "姓名长度不能超过 50 个字符"}
-	ErrUserInvalidID     = &ApiError{http.StatusBadRequest, "1003", "id 非法"}
-	ErrUserAgeRange      = &ApiError{http.StatusBadRequest, "1002", "年龄范围非法（0-150）"}
-	ErrUserEmailFormat   = &ApiError{http.StatusBadRequest, "1002", "邮箱格式非法"}
-	ErrUserPhoneFormat   = &ApiError{http.StatusBadRequest, "1002", "手机号格式非法"}
-	ErrUserStatusInvalid = &ApiError{http.StatusBadRequest, "1002", "状态非法（0-1）"}
-	ErrUserNotFound      = &ApiError{http.StatusNotFound, "1004", "用户不存在"}
-	ErrUserInternal      = &ApiError{http.StatusInternalServerError, "1500", "内部错误"}
+	ErrUserNameEmpty     = &ApiError{http.StatusBadRequest, "1001", "姓名不能为空"}
+	ErrUserNameTooLong   = &ApiError{http.StatusBadRequest, "1001", "姓名长度不能超过 50 个字符"}
+	ErrUserInvalidID     = &ApiError{http.StatusBadRequest, "1001", "id 非法"}
+	ErrUserAgeRange      = &ApiError{http.StatusBadRequest, "1001", "年龄范围非法（0-150）"}
+	ErrUserEmailFormat   = &ApiError{http.StatusBadRequest, "1001", "邮箱格式非法"}
+	ErrUserPhoneFormat   = &ApiError{http.StatusBadRequest, "1001", "手机号格式非法"}
+	ErrUserStatusInvalid = &ApiError{http.StatusBadRequest, "1001", "状态非法（0-1）"}
+	ErrUserEmailConflict = &ApiError{http.StatusConflict, "1003", "邮箱已存在"}
+	ErrUserNotFound      = &ApiError{http.StatusNotFound, "1002", "用户不存在"}
+	ErrUserInternal      = &ApiError{http.StatusInternalServerError, "1000", "内部错误"}
 )
 
 // ServiceError 是 ApiError 的别名类型，便于 handler 层使用 service.ServiceError 引用。

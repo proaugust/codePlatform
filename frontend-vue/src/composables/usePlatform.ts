@@ -915,12 +915,6 @@ async function onRestart(opts?: { withFrontend?: boolean }) {
         url: typeof fe.url === 'string' ? fe.url : FRONTEND_URL.value,
       })
     }
-    await refreshConsoleLogs()
-    // 启动接口返回时可能尚未监听：再轮询几次，保证按钮切到「停止」
-    for (let i = 0; i < 8 && !backendListening.value; i += 1) {
-      await new Promise((r) => setTimeout(r, 1500))
-      await refreshConsoleLogs()
-    }
     return data as RestartResult
   } catch (e) {
     error.value = String(e)
@@ -970,16 +964,16 @@ async function onStartFrontend() {
       detail: JSON.stringify(data, null, 2),
       url: typeof data.url === 'string' ? data.url : FRONTEND_URL.value,
     })
-    await refreshConsoleLogs()
+    if (typeof data.listening === 'boolean') {
+      frontendListening.value = data.listening
+    }
     if (!frontendListening.value) {
-      const hint = frontendLog.value?.trim() || '端口未监听，请查看前端日志'
-      throw new Error(`前端未就绪：${hint.slice(-800)}`)
+      throw new Error(String(data.message || '前端未就绪，可点「同步日志」查看输出'))
     }
   } catch (e) {
     error.value = String(e)
     pipelineNote.value = ''
     pushRunLog({ kind: 'error', title: '前端启动失败', message: String(e) })
-    await refreshConsoleLogs()
   } finally {
     startingFrontend.value = false
   }
@@ -1000,13 +994,15 @@ async function onStopBackend() {
     if (!r.ok) throw new Error(detailOf(data))
     const msg = data.message || `${targetLabel.value} 后端已停止`
     pipelineNote.value = msg
+    if (typeof data.listening === 'boolean') {
+      backendListening.value = data.listening
+    }
     pushRunLog({
       kind: 'backend',
       title: `${targetLabel.value} 后端`,
       message: msg,
       detail: JSON.stringify(data, null, 2),
     })
-    await refreshConsoleLogs()
   } catch (e) {
     error.value = String(e)
     pipelineNote.value = ''
@@ -1028,13 +1024,15 @@ async function onStopFrontend() {
     if (!r.ok) throw new Error(detailOf(data))
     const msg = data.message || 'Vue 前端已停止'
     pipelineNote.value = msg
+    if (typeof data.listening === 'boolean') {
+      frontendListening.value = data.listening
+    }
     pushRunLog({
       kind: 'frontend',
       title: 'Vue 前端',
       message: msg,
       detail: JSON.stringify(data, null, 2),
     })
-    await refreshConsoleLogs()
   } catch (e) {
     error.value = String(e)
     pipelineNote.value = ''

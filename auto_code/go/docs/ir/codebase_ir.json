@@ -64,6 +64,21 @@
       {
         "method": "*",
         "path": "GET /health",
+        "source": "main.go"
+      },
+      {
+        "method": "*",
+        "path": "/",
+        "source": "main.go"
+      },
+      {
+        "method": "GET",
+        "path": "/health",
+        "source": "main.go"
+      },
+      {
+        "method": "*",
+        "path": "GET /health",
         "source": "internal/handler/book_handler.go"
       },
       {

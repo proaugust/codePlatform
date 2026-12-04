@@ -171,7 +171,7 @@
     request('GET', API).then(function (res) {
       render((res && res.data) || []);
     }).catch(function (e) {
-      showMessage('加载用户列表失败：' + e.message, 'error');
+      showMessage(e.message, 'error');
     });
   }
 
@@ -187,10 +187,10 @@
   function startEdit(u) {
     editingId = u.id;
     document.getElementById('name').value = u.name || '';
-    document.getElementById('age').value = u.age;
+    document.getElementById('age').value = u.age != null ? u.age : '';
     document.getElementById('email').value = u.email || '';
     document.getElementById('phone').value = u.phone || '';
-    document.getElementById('status').value = String(u.status);
+    document.getElementById('status').value = String(u.status === 0 ? 0 : 1);
     formTitle.textContent = '编辑用户 #' + u.id;
     submitBtn.textContent = '保存';
     cancelBtn.style.display = 'inline-block';
@@ -198,38 +198,40 @@
   }
 
   function removeUser(u) {
-    if (!window.confirm('确定删除用户「' + u.name + '」吗？')) return;
+    if (!confirm('确定删除用户「' + u.name + '」吗？')) return;
     request('DELETE', API + '/' + u.id).then(function () {
       showMessage('删除成功', 'success');
       if (editingId === u.id) resetForm();
       load();
     }).catch(function (e) {
-      showMessage('删除失败：' + e.message, 'error');
+      showMessage(e.message, 'error');
     });
   }
 
   form.addEventListener('submit', function (ev) {
     ev.preventDefault();
-    var payload = {
-      name: document.getElementById('name').value.trim(),
-      age: parseInt(document.getElementById('age').value, 10),
-      email: document.getElementById('email').value.trim(),
-      phone: document.getElementById('phone').value.trim(),
-      status: parseInt(document.getElementById('status').value, 10)
-    };
-    if (!payload.name) { showMessage('姓名不能为空', 'error'); return; }
-    if (isNaN(payload.age)) { showMessage('年龄必须为数字', 'error'); return; }
+    var name = document.getElementById('name').value.trim();
+    var ageRaw = document.getElementById('age').value;
+    var email = document.getElementById('email').value.trim();
+    var phone = document.getElementById('phone').value.trim();
+    var status = parseInt(document.getElementById('status').value, 10);
 
-    var isEdit = editingId !== null;
-    var method = isEdit ? 'PUT' : 'POST';
-    var url = isEdit ? API + '/' + editingId : API;
+    if (!name) { showMessage('姓名不能为空', 'error'); return; }
+    var age = parseInt(ageRaw, 10);
+    if (isNaN(age) || age < 0 || age > 150) { showMessage('年龄需在 0-150 之间', 'error'); return; }
+    if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) { showMessage('邮箱格式不正确', 'error'); return; }
 
-    request(method, url, payload).then(function () {
-      showMessage(isEdit ? '更新成功' : '创建成功', 'success');
+    var payload = { name: name, age: age, email: email, phone: phone, status: status };
+    var p = editingId === null
+      ? request('POST', API, payload)
+      : request('PUT', API + '/' + editingId, payload);
+
+    p.then(function () {
+      showMessage(editingId === null ? '创建成功' : '更新成功', 'success');
       resetForm();
       load();
     }).catch(function (e) {
-      showMessage((isEdit ? '更新失败：' : '创建失败：') + e.message, 'error');
+      showMessage(e.message, 'error');
     });
   });
 

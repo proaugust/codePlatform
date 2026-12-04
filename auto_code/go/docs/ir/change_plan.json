@@ -2,31 +2,31 @@
   "lang": "go",
   "mode": "incremental",
   "approved": true,
-  "summary": "在现有 Go net/http 工程上增量补齐用户模块完整 CRUD（含 DELETE /api/users/{id}）与静态前端用户列表页，保留 GET /health，满足用户硬需求「用户列表含 id/姓名/年龄等常用字段并前后端维护 CRUD」。",
+  "summary": "在现有 Go net/http 三层工程上增量完善用户实体字段与 /api/users 完整 CRUD（含 DELETE /api/users/{id}），并新增 Vite 前端用户列表页实现增删改查，保留 GET /health。",
   "modules": [
     {
       "name": "model",
-      "responsibility": "用户领域模型与请求 DTO，字段含 id、name、age、email、phone、status、created_at、updated_at"
+      "responsibility": "定义 User 结构体：id、姓名、年龄、邮箱、手机号、状态、创建/更新时间及 JSON 标签"
     },
     {
       "name": "repository",
-      "responsibility": "内存用户仓储，map + sync.RWMutex 保证并发安全，自增 id 生成，接口化便于替换"
+      "responsibility": "内存存储用户数据，map + 自增 id + RWMutex，维护邮箱唯一索引"
     },
     {
       "name": "service",
-      "responsibility": "用户业务规则与输入校验（姓名非空、年龄 0-150、邮箱格式、status 0/1），统一错误语义"
+      "responsibility": "业务校验（姓名非空、年龄范围、邮箱格式与唯一性）与错误分类"
     },
     {
       "name": "handler",
-      "responsibility": "用户 CRUD HTTP 入口、路径参数解析、统一 JSON 响应与错误码、CORS/日志/panic 中间件、GET /health"
-    },
-    {
-      "name": "web",
-      "responsibility": "静态前端用户列表页（HTML+原生 JS+fetch），列表展示、新增/编辑表单、删除确认与成功/失败提示"
+      "responsibility": "解析 /api/users 系列请求、调用 service、输出统一 JSON 响应，含 CORS 中间件"
     },
     {
       "name": "main",
-      "responsibility": "装配路由、中间件、静态资源托管，监听 8072"
+      "responsibility": "装配 Repository→Service→Handler，注册路由与 GET /health，监听 8072"
+    },
+    {
+      "name": "web",
+      "responsibility": "Vite + 原生 JS 前端用户列表页，表格展示与新增/编辑/删除交互及错误提示"
     }
   ],
   "apis": [
@@ -38,63 +38,62 @@
     {
       "method": "GET",
       "path": "/api/users",
-      "description": "全量返回用户列表，data 为用户数组"
+      "description": "获取用户全量列表"
     },
     {
       "method": "GET",
       "path": "/api/users/{id}",
-      "description": "按 id 查询单个用户，不存在返回 404"
+      "description": "获取用户详情，不存在返回 404"
     },
     {
       "method": "POST",
       "path": "/api/users",
-      "description": "新增用户，校验通过返回 201 与含自增 id、时间字段的用户对象"
+      "description": "新增用户，id 由后端自增生成，邮箱唯一冲突返回 409"
     },
     {
       "method": "PUT",
       "path": "/api/users/{id}",
-      "description": "全量更新用户，返回更新后的用户对象"
+      "description": "全量更新用户，不存在 404，邮箱冲突 409"
     },
     {
       "method": "DELETE",
       "path": "/api/users/{id}",
-      "description": "删除用户，成功返回 {id}，不存在返回 404"
+      "description": "删除用户，不存在返回 404"
     }
   ],
   "data_model": [
     {
       "name": "users",
       "fields": [
-        "id（int64 自增主键）",
-        "name（string 非空 1-50）",
-        "age（int 0-150）",
-        "email（string 可空 ≤100 格式校验）",
-        "phone（string 可空 ≤20）",
-        "status（int 默认 1，取值 0/1）",
-        "created_at（time RFC3339）",
-        "updated_at（time RFC3339）"
+        "id（int64，主键自增）",
+        "name（姓名，非空 1-50）",
+        "age（年龄，0-150）",
+        "email（邮箱，非空唯一）",
+        "phone（手机号，可空 ≤20）",
+        "status（状态 0/1，默认 1）",
+        "created_at（创建时间 RFC3339）",
+        "updated_at（更新时间 RFC3339）"
       ]
     }
   ],
   "tasks": [
     {
       "id": "T1",
-      "title": "补齐用户模型与内存仓储",
+      "title": "补全用户模型与内存仓储",
       "deps": [],
       "files": [
         "internal/model/user.go",
         "internal/repository/user_repository.go"
       ],
       "acceptance": [
-        "User 结构体含 id、name、age、email、phone、status、created_at、updated_at 及 JSON tag",
-        "仓储提供 List/GetByID/Create/Update/Delete 方法，使用 sync.RWMutex 保护",
-        "Create 生成自增 id 并写入创建/更新时间，Update 刷新 updated_at",
-        "go build ./... 通过"
+        "User 结构体含 id/name/age/email/phone/status/created_at/updated_at 及 JSON 标签",
+        "仓储提供 List/GetByID/Create/Update/Delete 方法，使用 sync.RWMutex 与自增 id",
+        "邮箱唯一索引在新增与更新时生效"
       ]
     },
     {
       "id": "T2",
-      "title": "完善用户服务层校验与错误语义",
+      "title": "完善用户业务校验与错误映射",
       "deps": [
         "T1"
       ],
@@ -103,14 +102,14 @@
         "internal/service/errors.go"
       ],
       "acceptance": [
-        "姓名空或超长、年龄不在 0-150、邮箱格式非法、status 非 0/1 时返回校验错误（code 1002）",
-        "id 不存在时返回不存在错误（code 1004）",
-        "服务层方法覆盖 List/Get/Create/Update/Delete 并被 handler 调用"
+        "姓名非空、年龄 0-150、邮箱格式校验失败返回校验错误",
+        "邮箱重复返回冲突错误，id 不存在返回未找到错误",
+        "错误可被 handler 映射为 400/404/409"
       ]
     },
     {
       "id": "T3",
-      "title": "实现用户 CRUD 接口与健康检查路由",
+      "title": "打通用户 HTTP 接口与路由注册",
       "deps": [
         "T2"
       ],
@@ -121,33 +120,31 @@
         "main.go"
       ],
       "acceptance": [
-        "GET /health 返回 200 且响应体含 status:ok",
-        "POST /api/users 合法请求返回 201，data 含自增 id 与时间字段",
-        "GET /api/users 返回包含已创建用户的数组",
-        "PUT /api/users/{id} 更新后 GET 单条读到新值",
-        "DELETE /api/users/{id} 删除后再次 GET 该 id 返回 404",
-        "姓名空或年龄超范围返回 400 且 code 为 1002",
-        "CORS 允许 localhost:5173/5174，服务监听 8072"
+        "GET/POST /api/users 与 GET/PUT/DELETE /api/users/{id} 均可用并返回统一 {code,message,data}",
+        "DELETE /api/users/{id} 成功后再次 GET 返回 404",
+        "CORS 允许 5173/5174，OPTIONS 预检返回 204",
+        "GET /health 返回 200 且响应体为 {\"status\":\"ok\"}"
       ]
     },
     {
       "id": "T4",
-      "title": "新增静态前端用户列表页并托管",
+      "title": "新增前端用户列表页与 CRUD 交互",
       "deps": [
         "T3"
       ],
       "files": [
         "web/index.html",
-        "web/app.js",
-        "web/style.css",
-        "main.go"
+        "web/package.json",
+        "web/vite.config.js",
+        "web/src/main.js",
+        "web/src/api.js",
+        "web/src/style.css"
       ],
       "acceptance": [
-        "页面表格展示 id、姓名、年龄、邮箱、手机号、状态、创建时间",
-        "新增/编辑表单提交调用 POST/PUT 接口并刷新列表",
-        "删除按钮二次确认后调用 DELETE /api/users/{id} 并刷新列表",
-        "操作成功/失败有可见提示",
-        "main.go 通过 http.FileServer 托管 web/ 目录，浏览器访问根路径可打开页面"
+        "页面展示用户表格（id、姓名、年龄、邮箱、手机号、状态、操作）",
+        "新增/编辑弹窗提交后列表刷新，删除需确认且成功后刷新",
+        "接口错误时页面显示友好中文提示",
+        "Vite 开发端口 5173/5174 可访问并成功调用后端 /api/users"
       ]
     },
     {
@@ -158,22 +155,21 @@
       ],
       "files": [
         "main.go",
-        "internal/handler/user_handler.go",
-        "web/app.js"
+        "web/src/main.js"
       ],
       "acceptance": [
-        "go build ./... 与 go run . 启动成功，监听 8072",
-        "curl GET /health 返回 200 且含 status:ok",
-        "curl 依次验证 POST/GET/PUT/DELETE /api/users 全链路符合 04-api.md",
-        "浏览器打开前端页面完成新增、编辑、删除并看到提示"
+        "go run . 启动后 curl GET /health 返回 {\"status\":\"ok\"}",
+        "curl POST /api/users 创建后 GET /api/users 列表包含该用户且 id 由后端生成",
+        "curl PUT /api/users/{id} 后 GET /api/users/{id} 返回更新值；DELETE 后 GET 返回 404",
+        "前端页面完成新增、编辑、删除全流程且错误有提示"
       ]
     }
   ],
   "risks": [
-    "内存存储重启数据丢失，需在文档与前端提示中说明",
-    "列表全量返回，数据量大时性能受限，后续需分页",
-    "静态前端与 API 同源托管，若改用 Vite 开发需依赖 CORS 配置正确",
-    "并发写入依赖读写锁，需避免在持锁期间做耗时操作",
-    "路径参数非法与资源不存在需区分 1003/1004，避免前端提示混淆"
+    "前端上次生成失败，需确保 web 目录与 Vite 配置完整可启动",
+    "内存存储重启数据丢失，需在文档中说明",
+    "邮箱唯一性与并发写入需在仓储层加锁保证",
+    "Go 1.22 ServeMux 路径模式需与现有 book 路由注册方式保持一致，避免路由冲突",
+    "前端端口 5173/5174 与 CORS 白名单需同步"
   ]
 }

@@ -46,6 +46,9 @@
 
 ## API 面
 
+- `* GET /health` — `main.go`
+- `* /` — `main.go`
+- `GET /health` — `main.go`
 - `* GET /health` — `internal/handler/book_handler.go`
 - `* GET /api/books` — `internal/handler/book_handler.go`
 - `* POST /api/books` — `internal/handler/book_handler.go`

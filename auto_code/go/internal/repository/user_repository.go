@@ -9,13 +9,18 @@ import (
 )
 
 type UserRepository struct {
-	mu     sync.RWMutex
-	users  map[int64]*model.User
-	nextID int64
+	mu         sync.RWMutex
+	users      map[int64]*model.User
+	emailIndex map[string]int64
+	nextID     int64
 }
 
 func NewUserRepository() *UserRepository {
-	return &UserRepository{users: make(map[int64]*model.User), nextID: 1}
+	return &UserRepository{
+		users:      make(map[int64]*model.User),
+		emailIndex: make(map[string]int64),
+		nextID:     1,
+	}
 }
 
 func (r *UserRepository) List() []*model.User {
@@ -41,6 +46,16 @@ func (r *UserRepository) GetByID(id int64) (*model.User, bool) {
 	return &cp, true
 }
 
+func (r *UserRepository) EmailExists(email string, excludeID int64) bool {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	id, ok := r.emailIndex[email]
+	if !ok {
+		return false
+	}
+	return id != excludeID
+}
+
 func (r *UserRepository) Create(u *model.User) *model.User {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -51,6 +66,9 @@ func (r *UserRepository) Create(u *model.User) *model.User {
 	cp.CreatedAt = now
 	cp.UpdatedAt = now
 	r.users[cp.ID] = &cp
+	if cp.Email != "" {
+		r.emailIndex[cp.Email] = cp.ID
+	}
 	res := cp
 	return &res
 }
@@ -62,12 +80,18 @@ func (r *UserRepository) Update(id int64, u *model.User) (*model.User, bool) {
 	if !ok {
 		return nil, false
 	}
+	if existing.Email != "" && existing.Email != u.Email {
+		delete(r.emailIndex, existing.Email)
+	}
 	existing.Name = u.Name
 	existing.Age = u.Age
 	existing.Email = u.Email
 	existing.Phone = u.Phone
 	existing.Status = u.Status
 	existing.UpdatedAt = time.Now().UTC()
+	if existing.Email != "" {
+		r.emailIndex[existing.Email] = existing.ID
+	}
 	cp := *existing
 	return &cp, true
 }
@@ -75,8 +99,12 @@ func (r *UserRepository) Update(id int64, u *model.User) (*model.User, bool) {
 func (r *UserRepository) Delete(id int64) bool {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if _, ok := r.users[id]; !ok {
+	u, ok := r.users[id]
+	if !ok {
 		return false
+	}
+	if u.Email != "" {
+		delete(r.emailIndex, u.Email)
 	}
 	delete(r.users, id)
 	return true

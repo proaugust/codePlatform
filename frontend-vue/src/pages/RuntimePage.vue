@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { nextTick, onMounted, ref, watch } from 'vue'
+import { nextTick, ref, watch } from 'vue'
 import { usePlatform } from '../composables/usePlatform'
 
 type RuntimeTab = 'backend' | 'frontend' | 'runs'
@@ -71,11 +71,6 @@ async function onClearCurrentLogs() {
   }
 }
 
-onMounted(() => {
-  void refreshConsoleLogs().then(() => {
-    void scrollLogToBottom(backendLogEl.value)
-  })
-})
 </script>
 
 <template>
@@ -190,7 +185,7 @@ onMounted(() => {
             :disabled="refreshingLogs"
             @click="refreshConsoleLogs"
           >
-            {{ refreshingLogs ? '提取中…' : '刷新日志' }}
+            {{ refreshingLogs ? '同步中…' : '同步日志' }}
           </button>
           <button
             v-if="activeTab === 'backend' || activeTab === 'frontend'"
@@ -215,7 +210,7 @@ onMounted(() => {
             <a :href="BACKEND_URL" target="_blank" rel="noreferrer">打开</a>
           </div>
           <pre ref="backendLogEl" class="console-out">{{
-            backendLog || '（启动成功后自动提取一次；也可点「刷新日志」）'
+            backendLog || '（点「同步日志」后显示在这里）'
           }}</pre>
         </template>
 
@@ -228,7 +223,7 @@ onMounted(() => {
             <a :href="FRONTEND_URL" target="_blank" rel="noreferrer">打开</a>
           </div>
           <pre ref="frontendLogEl" class="console-out">{{
-            frontendLog || '（启动成功后自动提取一次；也可点「刷新日志」）'
+            frontendLog || '（点「同步日志」后显示在这里）'
           }}</pre>
         </template>
 

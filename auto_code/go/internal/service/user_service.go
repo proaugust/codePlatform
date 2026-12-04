@@ -42,11 +42,15 @@ func (s *UserService) Create(req model.UserRequest) (*model.User, error) {
 	if err != nil {
 		return nil, err
 	}
+	email := strings.TrimSpace(req.Email)
+	if email != "" && s.repo.EmailExists(email, 0) {
+		return nil, ErrUserEmailConflict
+	}
 	now := time.Now().UTC()
 	u := &model.User{
 		Name:      strings.TrimSpace(req.Name),
 		Age:       req.Age,
-		Email:     strings.TrimSpace(req.Email),
+		Email:     email,
 		Phone:     strings.TrimSpace(req.Phone),
 		Status:    status,
 		CreatedAt: now,
@@ -67,9 +71,13 @@ func (s *UserService) Update(id int64, req model.UserRequest) (*model.User, erro
 	if !ok {
 		return nil, ErrUserNotFound
 	}
+	email := strings.TrimSpace(req.Email)
+	if email != "" && s.repo.EmailExists(email, id) {
+		return nil, ErrUserEmailConflict
+	}
 	u.Name = strings.TrimSpace(req.Name)
 	u.Age = req.Age
-	u.Email = strings.TrimSpace(req.Email)
+	u.Email = email
 	u.Phone = strings.TrimSpace(req.Phone)
 	u.Status = status
 	u.UpdatedAt = time.Now().UTC()

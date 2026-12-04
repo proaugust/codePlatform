@@ -94,5 +94,5 @@ func (h *UserHandler) delete(w http.ResponseWriter, r *http.Request) {
 		writeServiceError(w, err)
 		return
 	}
-	writeSuccess(w, http.StatusOK, "ok", map[string]int64{"id": id})
+	writeSuccess(w, http.StatusOK, "ok", nil)
 }
