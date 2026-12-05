@@ -50,6 +50,7 @@ func writeServiceError(w http.ResponseWriter, err error) {
 		writeInternalError(w)
 		return
 	}
+	log.Printf("api error status=%d code=%s msg=%s", ae.Status, ae.Code, ae.Message)
 	writeJSON(w, ae.Status, Response{Code: ae.Status, Message: ae.Message, Error: ae.Code})
 }
 
@@ -64,8 +65,8 @@ func parseID(r *http.Request) (int64, error) {
 
 func decodeBody(r *http.Request, v interface{}) error {
 	dec := json.NewDecoder(r.Body)
-	dec.DisallowUnknownFields()
 	if err := dec.Decode(v); err != nil {
+		log.Printf("decodeBody %s %s failed: %v", r.Method, r.URL.Path, err)
 		return service.ErrValidation
 	}
 	return nil

@@ -2,174 +2,241 @@
   "lang": "go",
   "mode": "incremental",
   "approved": true,
-  "summary": "在现有 Go net/http 三层工程上增量完善用户实体字段与 /api/users 完整 CRUD（含 DELETE /api/users/{id}），并新增 Vite 前端用户列表页实现增删改查，保留 GET /health。",
+  "summary": "在现有 Go net/http 分层工程上增量补齐用户 CRUD 前端界面（共用 Vue），并建立人员-图书借阅关联（借出/归还、用户所借图书、图书借阅人双向查询），保留 GET /health。",
   "modules": [
     {
-      "name": "model",
-      "responsibility": "定义 User 结构体：id、姓名、年龄、邮箱、手机号、状态、创建/更新时间及 JSON 标签"
+      "name": "用户模块",
+      "responsibility": "用户 CRUD、按姓名模糊查询、用户所借图书查询、借出与归还操作"
     },
     {
-      "name": "repository",
-      "responsibility": "内存存储用户数据，map + 自增 id + RWMutex，维护邮箱唯一索引"
+      "name": "图书模块",
+      "responsibility": "图书 CRUD 保留，新增 borrower_id 字段与借阅人信息查询"
     },
     {
-      "name": "service",
-      "responsibility": "业务校验（姓名非空、年龄范围、邮箱格式与唯一性）与错误分类"
+      "name": "关联模块",
+      "responsibility": "图书 borrower_id 指向用户，Service 层校验用户存在、图书可借、删除用户前须归还"
     },
     {
-      "name": "handler",
-      "responsibility": "解析 /api/users 系列请求、调用 service、输出统一 JSON 响应，含 CORS 中间件"
+      "name": "前端用户管理",
+      "responsibility": "共用 Vue 应用内新增用户管理菜单页，列表展示 id/姓名/年龄/邮箱/电话，支持新增、编辑、删除、查看所借图书与借出/归还"
     },
     {
-      "name": "main",
-      "responsibility": "装配 Repository→Service→Handler，注册路由与 GET /health，监听 8072"
-    },
-    {
-      "name": "web",
-      "responsibility": "Vite + 原生 JS 前端用户列表页，表格展示与新增/编辑/删除交互及错误提示"
+      "name": "健康检查",
+      "responsibility": "GET /health 返回 {status:ok}"
     }
   ],
   "apis": [
     {
       "method": "GET",
       "path": "/health",
-      "description": "健康检查，返回 {\"status\":\"ok\"}"
+      "description": "健康检查，返回 JSON status=ok"
     },
     {
       "method": "GET",
       "path": "/api/users",
-      "description": "获取用户全量列表"
-    },
-    {
-      "method": "GET",
-      "path": "/api/users/{id}",
-      "description": "获取用户详情，不存在返回 404"
+      "description": "用户列表，支持 name 模糊查询"
     },
     {
       "method": "POST",
       "path": "/api/users",
-      "description": "新增用户，id 由后端自增生成，邮箱唯一冲突返回 409"
+      "description": "创建用户（name、age、email、phone）"
+    },
+    {
+      "method": "GET",
+      "path": "/api/users/{id}",
+      "description": "用户详情"
     },
     {
       "method": "PUT",
       "path": "/api/users/{id}",
-      "description": "全量更新用户，不存在 404，邮箱冲突 409"
+      "description": "更新用户"
     },
     {
       "method": "DELETE",
       "path": "/api/users/{id}",
-      "description": "删除用户，不存在返回 404"
+      "description": "删除用户，仍有借阅图书返回 409"
+    },
+    {
+      "method": "GET",
+      "path": "/api/users/{id}/books",
+      "description": "查询该用户当前所借图书列表"
+    },
+    {
+      "method": "POST",
+      "path": "/api/users/{id}/books",
+      "description": "为用户借出图书，请求 book_id"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/users/{id}/books/{bookId}",
+      "description": "归还图书，清空 borrower_id"
+    },
+    {
+      "method": "GET",
+      "path": "/api/books",
+      "description": "图书列表，含 borrower_id 与 borrower_name"
+    },
+    {
+      "method": "POST",
+      "path": "/api/books",
+      "description": "创建图书"
+    },
+    {
+      "method": "GET",
+      "path": "/api/books/{id}",
+      "description": "图书详情"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/books/{id}",
+      "description": "更新图书"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/books/{id}",
+      "description": "删除图书"
+    },
+    {
+      "method": "PATCH",
+      "path": "/api/books/{id}/stock",
+      "description": "调整库存"
+    },
+    {
+      "method": "GET",
+      "path": "/api/books/{id}/borrower",
+      "description": "查询图书当前借阅人信息"
     }
   ],
   "data_model": [
     {
       "name": "users",
       "fields": [
-        "id（int64，主键自增）",
-        "name（姓名，非空 1-50）",
-        "age（年龄，0-150）",
-        "email（邮箱，非空唯一）",
-        "phone（手机号，可空 ≤20）",
-        "status（状态 0/1，默认 1）",
-        "created_at（创建时间 RFC3339）",
-        "updated_at（更新时间 RFC3339）"
+        "id",
+        "name",
+        "age",
+        "email",
+        "phone",
+        "created_at",
+        "updated_at"
+      ]
+    },
+    {
+      "name": "books",
+      "fields": [
+        "id",
+        "title",
+        "author",
+        "stock",
+        "borrower_id",
+        "created_at",
+        "updated_at"
       ]
     }
   ],
   "tasks": [
     {
       "id": "T1",
-      "title": "补全用户模型与内存仓储",
+      "title": "图书模型与仓储补充借阅人字段及关联查询",
       "deps": [],
       "files": [
-        "internal/model/user.go",
+        "internal/model/book.go",
+        "internal/repository/book_repository.go",
         "internal/repository/user_repository.go"
       ],
       "acceptance": [
-        "User 结构体含 id/name/age/email/phone/status/created_at/updated_at 及 JSON 标签",
-        "仓储提供 List/GetByID/Create/Update/Delete 方法，使用 sync.RWMutex 与自增 id",
-        "邮箱唯一索引在新增与更新时生效"
+        "Book 结构体含 BorrowerID 字段",
+        "仓储支持按 borrower_id 查询图书列表、按 id 清空 borrower_id",
+        "图书列表可带出 borrower_name"
       ]
     },
     {
       "id": "T2",
-      "title": "完善用户业务校验与错误映射",
+      "title": "Service 层借出/归还与删除用户校验",
       "deps": [
         "T1"
       ],
       "files": [
         "internal/service/user_service.go",
+        "internal/service/book_service.go",
         "internal/service/errors.go"
       ],
       "acceptance": [
-        "姓名非空、年龄 0-150、邮箱格式校验失败返回校验错误",
-        "邮箱重复返回冲突错误，id 不存在返回未找到错误",
-        "错误可被 handler 映射为 400/404/409"
+        "借出时校验用户存在、图书存在且未被借出，重复借阅返回 409",
+        "归还后图书 borrower_id 为空",
+        "删除仍有借阅图书的用户返回 409 且数据不变"
       ]
     },
     {
       "id": "T3",
-      "title": "打通用户 HTTP 接口与路由注册",
+      "title": "Handler 路由补齐用户借阅相关接口",
       "deps": [
         "T2"
       ],
       "files": [
         "internal/handler/user_handler.go",
+        "internal/handler/book_handler.go",
         "internal/handler/response.go",
-        "internal/handler/middleware.go",
         "main.go"
       ],
       "acceptance": [
-        "GET/POST /api/users 与 GET/PUT/DELETE /api/users/{id} 均可用并返回统一 {code,message,data}",
-        "DELETE /api/users/{id} 成功后再次 GET 返回 404",
-        "CORS 允许 5173/5174，OPTIONS 预检返回 204",
-        "GET /health 返回 200 且响应体为 {\"status\":\"ok\"}"
+        "GET /api/users/{id}/books、POST /api/users/{id}/books、DELETE /api/users/{id}/books/{bookId}、GET /api/books/{id}/borrower 可访问",
+        "响应格式沿用统一 response 封装",
+        "CORS 允许 5173/5174"
       ]
     },
     {
       "id": "T4",
-      "title": "新增前端用户列表页与 CRUD 交互",
+      "title": "前端 API 客户端与路由菜单接入用户管理",
       "deps": [
         "T3"
       ],
       "files": [
-        "web/index.html",
-        "web/package.json",
-        "web/vite.config.js",
-        "web/src/main.js",
-        "web/src/api.js",
-        "web/src/style.css"
+        "frontend/src/api/client.ts",
+        "frontend/src/router/index.ts",
+        "frontend/src/App.vue"
       ],
       "acceptance": [
-        "页面展示用户表格（id、姓名、年龄、邮箱、手机号、状态、操作）",
-        "新增/编辑弹窗提交后列表刷新，删除需确认且成功后刷新",
-        "接口错误时页面显示友好中文提示",
-        "Vite 开发端口 5173/5174 可访问并成功调用后端 /api/users"
+        "client.ts 封装用户 CRUD 与借出/归还、图书列表接口",
+        "路由新增用户管理菜单项并可跳转",
+        "App.vue 菜单展示用户管理入口"
       ]
     },
     {
       "id": "T5",
-      "title": "端到端联调与可运行验收",
+      "title": "用户管理页面实现完整 CRUD 与借阅关联操作",
       "deps": [
         "T4"
       ],
       "files": [
-        "main.go",
-        "web/src/main.js"
+        "frontend/src/views/UserListView.vue"
       ],
       "acceptance": [
-        "go run . 启动后 curl GET /health 返回 {\"status\":\"ok\"}",
-        "curl POST /api/users 创建后 GET /api/users 列表包含该用户且 id 由后端生成",
-        "curl PUT /api/users/{id} 后 GET /api/users/{id} 返回更新值；DELETE 后 GET 返回 404",
-        "前端页面完成新增、编辑、删除全流程且错误有提示"
+        "列表展示 id、姓名、年龄、邮箱、电话",
+        "该菜单下可新增、编辑、删除用户，操作后列表实时刷新",
+        "可查看用户所借图书并执行借出/归还，图书列表展示借阅人"
+      ]
+    },
+    {
+      "id": "T6",
+      "title": "联调与可运行验收",
+      "deps": [
+        "T5"
+      ],
+      "files": [
+        "main.go",
+        "frontend/src/views/UserListView.vue"
+      ],
+      "acceptance": [
+        "go run . 启动后 GET /health 返回 status=ok",
+        "前端用户管理页完成新增/编辑/删除并实时刷新",
+        "借出后 GET /api/users/{id}/books 与 GET /api/books/{id}/borrower 双向可查，归还后关联清除"
       ]
     }
   ],
   "risks": [
-    "前端上次生成失败，需确保 web 目录与 Vite 配置完整可启动",
-    "内存存储重启数据丢失，需在文档中说明",
-    "邮箱唯一性与并发写入需在仓储层加锁保证",
-    "Go 1.22 ServeMux 路径模式需与现有 book 路由注册方式保持一致，避免路由冲突",
-    "前端端口 5173/5174 与 CORS 白名单需同步"
+    "内存仓储重启数据重置，需在文档说明",
+    "删除用户与借阅状态存在并发竞争，需仓储加锁",
+    "前端为共用 Vue 工程，需确认已有构建与代理配置指向 8072",
+    "借阅历史与归还时间不在本轮范围"
   ]
 }

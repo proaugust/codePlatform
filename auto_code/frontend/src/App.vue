@@ -26,26 +26,30 @@ onMounted(ping)
 
 <template>
   <div class="app-shell">
-    <header class="app-header">
+    <aside class="sider">
       <div class="brand">
-        <h1>图书管理系统</h1>
-        <span class="brand-sub">Spring Boot + Vue 3 简易联调</span>
+        <h1>业务系统</h1>
+        <span class="brand-sub">同一套前端，按菜单维护</span>
       </div>
-      <nav class="nav">
-        <RouterLink to="/books">图书列表</RouterLink>
-        <RouterLink to="/books/new">新增图书</RouterLink>
+      <nav class="nav" aria-label="业务菜单">
+        <RouterLink to="/books">图书</RouterLink>
+        <RouterLink to="/users">人员</RouterLink>
       </nav>
-      <div class="health" :class="healthState">
-        <span class="dot" />
-        <span class="health-text">{{ healthDetail }}</span>
-        <button class="btn tiny" type="button" :disabled="checking" @click="ping">
-          {{ checking ? '检测中' : '重新检测' }}
-        </button>
-      </div>
-    </header>
+    </aside>
 
-    <main class="app-main">
-      <RouterView />
-    </main>
+    <div class="app-body">
+      <header class="app-header">
+        <div class="health" :class="healthState">
+          <span class="dot" />
+          <span class="health-text">{{ healthDetail }}</span>
+          <button class="btn tiny" type="button" :disabled="checking" @click="ping">
+            {{ checking ? '检测中' : '重新检测' }}
+          </button>
+        </div>
+      </header>
+      <main class="app-main">
+        <RouterView />
+      </main>
+    </div>
   </div>
 </template>

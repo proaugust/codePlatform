@@ -20,6 +20,11 @@ const router = createRouter({
       component: () => import('../views/BookDetailView.vue'),
       props: true
     },
+    {
+      path: '/users',
+      name: 'user-list',
+      component: () => import('../views/UserListView.vue')
+    },
     { path: '/:pathMatch(.*)*', redirect: '/books' }
   ]
 })

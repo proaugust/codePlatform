@@ -11,7 +11,11 @@ from backend.services.agents.coder import run_coder
 from backend.services.agents.planner import PlannerError, run_planner
 from backend.services.agents.repo_intel import run_repo_intel
 from backend.services.agents.requirements import RequirementsError, run_requirements
-from backend.services.agents.validator import compiler_excerpt, run_validator
+from backend.services.agents.validator import (
+    compiler_excerpt,
+    diagnose_compile_error,
+    run_validator,
+)
 from backend.services.analyze import docs_dir, read_docs
 from backend.services.codegen import CodegenError, SUPPORTED_LANGS
 from backend.services.frontend_codegen import FrontendCodegenError, generate_frontend
@@ -39,14 +43,21 @@ class OrchestratorError(RuntimeError):
 
 
 def _fail_validation(lang: str, headline: str, hints: str) -> None:
-    """把编译器原文写入 run.error / repair_hint，再抛给接口。"""
+    """把根因诊断与编译器原文写入 run.error / repair_hint，再抛给接口。"""
     excerpt = compiler_excerpt(hints)
-    detail = headline if not excerpt else f"{headline}\n{excerpt}"
+    diagnosis = diagnose_compile_error(excerpt or hints)
+    parts = [headline]
+    if diagnosis:
+        parts.append(diagnosis)
+    if excerpt:
+        parts.append(excerpt)
+    detail = "\n".join(parts)
+    hint_out = "\n".join(p for p in (diagnosis, excerpt) if p) or None
     _set_run(
         lang,
         "FAILED",
         error=detail,
-        repair_hint=excerpt or None,
+        repair_hint=hint_out,
         validation_ok=False,
     )
     raise OrchestratorError(detail)

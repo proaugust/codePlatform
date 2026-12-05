@@ -29,6 +29,8 @@ _HINT_PREFIXES = (
     "stderr:",
     "请只修复",
     "报错文件:",
+    "诊断分析:",
+    "【",
 )
 
 # Go 标准库包名，undefined 时不要去工程里找同名目录
@@ -59,6 +61,59 @@ _GO_STDLIB = {
 
 _GO_HELPERS = ("response.go", "errors.go", "error.go")
 
+# Go 跨包类型引用：type *model.User / of type model.User / as *repository.BookRepository
+_GO_QUALIFIED_TYPE_RE = re.compile(
+    r"(?:type\s+\*?|\bof\s+type\s+\*?|\bas\s+\*?)([a-z_]\w*)\.([A-Z]\w*)"
+)
+# Java 缺符号所在类/目标类
+_JAVA_TYPE_RE = re.compile(
+    r"(?:symbol:\s*(?:class|interface)|location:\s*(?:class|variable\s+\w+\s+of\s+type))\s+(?:[\w.]+\.)?([A-Z]\w*)"
+)
+
+_DIAGNOSIS_RULES: tuple[tuple[re.Pattern[str], str], ...] = (
+    (
+        re.compile(r"has no field or method|unknown field", re.IGNORECASE),
+        "【跨包字段/方法缺失】调用方访问了目标类型上不存在的字段或方法；请对照 model/目标类型定义对齐字段名，或在对应类型中补充字段。",
+    ),
+    (
+        re.compile(
+            r"assignment mismatch|not enough arguments|too many arguments|cannot use .+ as .+ in",
+            re.IGNORECASE,
+        ),
+        "【函数签名/类型不匹配】调用方与被调用方的参数数量、返回值数量或类型不一致；请严格对照被引用包的真实函数签名。",
+    ),
+    (
+        re.compile(r"undefined:|cannot find symbol", re.IGNORECASE),
+        "【符号未定义】引用了不存在的类型/函数/变量或遗漏导入；请检查被引用包定义并修正命名或补齐缺失符号。",
+    ),
+    (
+        re.compile(r"redeclared in this block|duplicate class", re.IGNORECASE),
+        "【重复定义】同一包内存在同名符号声明；请合并或移除重复定义。",
+    ),
+    (
+        re.compile(r"imported and not used|declared and not used", re.IGNORECASE),
+        "【未使用的导入或变量】请删除多余的 import 或未使用的局部变量。",
+    ),
+    (
+        re.compile(r"no required module provides package|package .+ does not exist", re.IGNORECASE),
+        "【缺少外部依赖】禁止引入未在 go.mod/pom.xml 中声明的第三方包，请改用标准库或已有依赖。",
+    ),
+)
+
+
+def diagnose_compile_error(text: str) -> str:
+    """根据编译器报错文本归纳简明中文根因与修复建议。"""
+    src = text or ""
+    if not src.strip():
+        return ""
+    notes: list[str] = []
+    for pattern, msg in _DIAGNOSIS_RULES:
+        if pattern.search(src):
+            notes.append(msg)
+        if len(notes) >= 3:
+            break
+    return "\n".join(notes)
+
 
 def compiler_excerpt(text: str, *, limit: int = 1500) -> str:
     """去掉 command/stdout 壳，只留编译器报错行。"""
@@ -85,33 +140,67 @@ def _add_rel(root: Path, out: list[str], seen: set[str], rel: str, *, limit: int
 
 
 def merge_related_repair_files(root: Path, text: str, paths: list[str], *, limit: int = 6) -> list[str]:
-    """报错文件优先，并带上同目录 helper 与 undefined 的业务包，避免只改调用方。"""
+    """报错文件优先；仅在缺符号时补同目录 helper，并带入跨包类型定义文件。"""
     out: list[str] = []
     seen: set[str] = set()
     for raw in paths:
         _add_rel(root, out, seen, str(raw or ""), limit=limit)
 
-    for rel in list(out):
-        parent = Path(rel).parent
-        for name in _GO_HELPERS:
-            helper = name if str(parent) in {".", ""} else f"{parent.as_posix()}/{name}"
-            _add_rel(root, out, seen, helper, limit=limit)
+    src_text = text or ""
+    # 只有缺同包符号（undefined: foo）时才带同目录 helper（如 response.go / errors.go），
+    # 避免单文件签名错把无关文件拖进修复批次
+    if re.search(r"undefined:\s*[A-Za-z_]\w*", src_text):
+        for rel in list(out):
+            parent = Path(rel).parent
+            for name in _GO_HELPERS:
+                helper = name if str(parent) in {".", ""} else f"{parent.as_posix()}/{name}"
+                _add_rel(root, out, seen, helper, limit=limit)
 
     # undefined: service.ServiceError 或 undefined: service（缺包）
-    pkgs = re.findall(r"undefined:\s+([A-Za-z_]\w*)", text or "")
-    if pkgs:
-        wanted = {p for p in pkgs if p not in _GO_STDLIB}
-        matches: list[Path] = []
+    # 以及跨包类型报错：type *model.User has no field or method BookCount
+    pkgs = re.findall(r"undefined:\s+([A-Za-z_]\w*)", src_text)
+    pkg_syms: dict[str, set[str]] = {}
+    for pkg, sym in _GO_QUALIFIED_TYPE_RE.findall(src_text):
+        if pkg not in _GO_STDLIB:
+            pkg_syms.setdefault(pkg, set()).add(sym)
+    wanted = {p for p in pkgs if p not in _GO_STDLIB} | set(pkg_syms.keys())
+    if wanted:
+        matches: list[tuple[int, int, str, Path]] = []
         for path in root.rglob("*.go"):
             if any(part in {"vendor", "node_modules", ".git"} for part in path.parts):
                 continue
             if path.name.endswith("_test.go"):
                 continue
-            if path.parent.name in wanted:
-                matches.append(path)
-        matches.sort(key=lambda p: (0 if "internal" in p.parts else 1, p.as_posix()))
-        for path in matches:
+            parent_name = path.parent.name
+            if parent_name in wanted:
+                # 若命中具体类型名（如 User），优先匹配包含该类型名或同名文件（如 user.go）
+                syms = pkg_syms.get(parent_name) or set()
+                sym_rank = 1
+                if syms:
+                    stem = path.stem.lower()
+                    if any(s.lower() in stem or stem in s.lower() for s in syms):
+                        sym_rank = 0
+                    else:
+                        try:
+                            src = path.read_text(encoding="utf-8", errors="ignore")
+                            if any(f"type {s} " in src for s in syms):
+                                sym_rank = 0
+                        except OSError:
+                            pass
+                internal_rank = 0 if "internal" in path.parts else 1
+                matches.append((sym_rank, internal_rank, path.as_posix(), path))
+        matches.sort(key=lambda item: (item[0], item[1], item[2]))
+        for _, _, _, path in matches:
             _add_rel(root, out, seen, path.relative_to(root).as_posix(), limit=limit)
+
+    # Java 缺符号/跨类报错：补入对应类型定义文件
+    java_types = set(_JAVA_TYPE_RE.findall(text or ""))
+    if java_types and len(out) < limit:
+        for path in root.rglob("*.java"):
+            if any(part in {"target", ".git", "node_modules"} for part in path.parts):
+                continue
+            if path.stem in java_types:
+                _add_rel(root, out, seen, path.relative_to(root).as_posix(), limit=limit)
     return out
 
 
@@ -242,6 +331,8 @@ async def run_validator(lang: str, *, repair_count: int = 0) -> dict[str, Any]:
             )
         blob = "\n".join(blob_parts)
         repair_files = merge_related_repair_files(root, blob, parse_error_paths(blob))
+        diagnosis = diagnose_compile_error(blob)
+        diag_block = f"诊断分析:\n{diagnosis}\n" if diagnosis else ""
         return _finish(
             lang,
             ok=False,
@@ -250,8 +341,9 @@ async def run_validator(lang: str, *, repair_count: int = 0) -> dict[str, Any]:
             repair_count=repair_count,
             repair_hints=(
                 "\n".join(hints)
-                + "\n请只修复报错涉及的文件；同包可补充缺失 helper（如 undefined 的函数），"
-                "不要重写无关文件。输出 JSON files。\n"
+                + f"\n{diag_block}"
+                + "请只修复报错涉及的文件；同包可补充缺失 helper（如 undefined 的函数），"
+                "跨包报错请严格对照只读参考文件中的真实字段与签名，不要重写无关文件。输出 JSON files。\n"
                 + (f"报错文件: {repair_files}\n" if repair_files else "")
             ),
             repair_files=repair_files,

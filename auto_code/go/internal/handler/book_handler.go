@@ -23,7 +23,7 @@ func (h *BookHandler) Register(mux *http.ServeMux) {
 	mux.HandleFunc("PUT /api/books/{id}", h.Update)
 	mux.HandleFunc("DELETE /api/books/{id}", h.Delete)
 	mux.HandleFunc("PATCH /api/books/{id}/stock", h.UpdateStock)
-	mux.HandleFunc("GET /{$}", h.Root)
+	mux.HandleFunc("GET /api/books/{id}/borrower", h.Borrower)
 }
 
 func (h *BookHandler) Health(w http.ResponseWriter, r *http.Request) {
@@ -38,7 +38,7 @@ func (h *BookHandler) Root(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *BookHandler) List(w http.ResponseWriter, r *http.Request) {
-	books, err := h.svc.List(r.Context())
+	books, err := h.svc.List(r.Context(), 0)
 	if err != nil {
 		writeError(w, err)
 		return
@@ -103,7 +103,7 @@ func (h *BookHandler) Delete(w http.ResponseWriter, r *http.Request) {
 		writeError(w, err)
 		return
 	}
-	w.WriteHeader(http.StatusNoContent)
+	writeSuccess(w, http.StatusOK, "ok", nil)
 }
 
 func (h *BookHandler) UpdateStock(w http.ResponseWriter, r *http.Request) {
@@ -127,4 +127,18 @@ func (h *BookHandler) UpdateStock(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeSuccess(w, http.StatusOK, "ok", book)
+}
+
+func (h *BookHandler) Borrower(w http.ResponseWriter, r *http.Request) {
+	id, err := parseID(r)
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	borrower, err := h.svc.Borrower(r.Context(), id)
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	writeSuccess(w, http.StatusOK, "ok", borrower)
 }

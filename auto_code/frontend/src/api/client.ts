@@ -1,4 +1,4 @@
-import type { Book, CreateBookRequest, HealthResponse } from '../types'
+import type { Book, CreateBookRequest, HealthResponse, User, UserRequest } from '../types'
 
 export interface ApiErrorShape {
   code: string
@@ -164,4 +164,54 @@ export function updateStock(id: number, stock: number): Promise<Book> {
 /** 删除图书：成功返回 { id }。 */
 export function deleteBook(id: number): Promise<{ id: number }> {
   return request<{ id: number }>(`/api/books/${id}`, { method: 'DELETE' })
+}
+
+/** 查询图书当前借阅人信息。 */
+export function getBookBorrower(id: number): Promise<User | null> {
+  return request<User | null>(`/api/books/${id}/borrower`)
+}
+
+export function listUsers(name?: string): Promise<User[]> {
+  const query = name ? `?name=${encodeURIComponent(name)}` : ''
+  return request<User[]>(`/api/users${query}`)
+}
+
+export function getUser(id: number): Promise<User> {
+  return request<User>(`/api/users/${id}`)
+}
+
+export function createUser(payload: UserRequest): Promise<User> {
+  return request<User>('/api/users', {
+    method: 'POST',
+    body: JSON.stringify(payload)
+  })
+}
+
+export function updateUser(id: number, payload: UserRequest): Promise<User> {
+  return request<User>(`/api/users/${id}`, {
+    method: 'PUT',
+    body: JSON.stringify(payload)
+  })
+}
+
+export function deleteUser(id: number): Promise<unknown> {
+  return request<unknown>(`/api/users/${id}`, { method: 'DELETE' })
+}
+
+/** 查询用户当前所借图书列表。 */
+export function listUserBooks(userId: number): Promise<Book[]> {
+  return request<Book[]>(`/api/users/${userId}/books`)
+}
+
+/** 为用户借出图书。 */
+export function borrowBook(userId: number, bookId: number): Promise<unknown> {
+  return request<unknown>(`/api/users/${userId}/books`, {
+    method: 'POST',
+    body: JSON.stringify({ book_id: bookId })
+  })
+}
+
+/** 归还图书。 */
+export function returnBook(userId: number, bookId: number): Promise<unknown> {
+  return request<unknown>(`/api/users/${userId}/books/${bookId}`, { method: 'DELETE' })
 }

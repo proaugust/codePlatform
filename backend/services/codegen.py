@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import logging
+import re
 import shutil
 from pathlib import Path
 from typing import Any
@@ -58,6 +59,9 @@ def _stack_rules(lang: str, port: int) -> str:
         "Do NOT put all routes/business/DB into a single main.go. "
         f"Listen on 127.0.0.1:{port} only (not :{port}/0.0.0.0 — avoids Windows Firewall prompts). "
         "CORS for localhost/127.0.0.1:5173-5175. No third-party web frameworks. "
+        "Do NOT use json.Decoder.DisallowUnknownFields() (ignore extra client fields gracefully); "
+        "log HTTP status code and decode/4xx error reasons in middleware/handler. "
+        "Do NOT generate a UI under web/ or static HTML; the only UI is the shared Vue SPA. "
         "Keep source compact; avoid long comments."
     )
 
@@ -72,7 +76,8 @@ def _file_system_prompt(lang: str, port: int, *, incremental: bool) -> str:
     if incremental:
         mode += (
             " If several files are requested together, keep shared signatures consistent "
-            "(callers and helpers such as writeSuccess/writeError/ServiceError must match)."
+            "(callers and helpers such as writeSuccess/writeError/ServiceError must match). "
+            "Strictly use exact struct field names, types, and method signatures from any Read-only reference files; never invent fields or methods."
         )
     return (
         "You are a code generation engine. Output a single JSON object only, no markdown.\n"
@@ -254,8 +259,209 @@ def _read_existing_snippet(root: Path, rel: str, *, max_chars: int = 6000) -> st
     return text
 
 
-def expand_repair_paths(root: Path, paths: list[str], *, max_files: int = 6) -> list[str]:
-    """报错文件 + 同目录 sibling 源文件（补 undefined helper 用），上限 max_files。"""
+_GO_LOCAL_IMPORT_RE = re.compile(r'"[^"]+/(internal/[^"]+)"')
+_GO_EXPORTED_FUNC_RE = re.compile(r"^func\s+(?:\([^)]*\)\s*)?([A-Z]\w*)\s*\(")
+_STOP_TOKENS = frozenset(
+    {"internal", "src", "main", "java", "go", "model", "repository", "service", "handler", "controller", "dto", "entity", "config", "exception", "errors", "error", "response", "middleware"}
+)
+
+
+def _extract_go_api_surface(text: str) -> str:
+    """提取 Go 源码的包名、导出类型定义、顶层 var/const 与导出函数签名，压缩参考上下文避免截断。"""
+    lines = text.splitlines()
+    out: list[str] = []
+    i = 0
+    n = len(lines)
+    while i < n:
+        line = lines[i]
+        stripped = line.strip()
+        if not stripped or stripped.startswith("//"):
+            i += 1
+            continue
+        if line.startswith("package "):
+            out.append(line)
+            i += 1
+            continue
+        if line.startswith("type "):
+            out.append(line)
+            depth = line.count("{") - line.count("}")
+            i += 1
+            while depth > 0 and i < n:
+                out.append(lines[i])
+                depth += lines[i].count("{") - lines[i].count("}")
+                i += 1
+            continue
+        if line.startswith(("var ", "const ", "var(", "const(")):
+            out.append(line)
+            paren = line.count("(") - line.count(")")
+            i += 1
+            while paren > 0 and i < n:
+                out.append(lines[i])
+                paren += lines[i].count("(") - lines[i].count(")")
+                i += 1
+            continue
+        if _GO_EXPORTED_FUNC_RE.match(line):
+            sig = line.split("{", 1)[0].rstrip()
+            out.append(sig)
+            depth = line.count("{") - line.count("}")
+            i += 1
+            while depth > 0 and i < n:
+                depth += lines[i].count("{") - lines[i].count("}")
+                i += 1
+            continue
+        i += 1
+    return "\n".join(out).strip()
+
+
+def _extract_api_surface(lang: str, root: Path, rel: str, *, max_chars: int = 2000) -> str:
+    path = root / rel
+    if not path.is_file():
+        return ""
+    try:
+        text = path.read_text(encoding="utf-8")
+    except OSError:
+        return ""
+    if lang == "go":
+        surface = _extract_go_api_surface(text)
+        if surface:
+            return surface[:max_chars] + ("\n…(truncated)…" if len(surface) > max_chars else "")
+    if len(text) > max_chars:
+        return text[:max_chars] + "\n…(truncated)…"
+    return text
+
+
+def _domain_tokens(paths: list[str]) -> set[str]:
+    tokens: set[str] = set()
+    for p in paths:
+        stem = Path(p).stem.lower()
+        for tok in re.split(r"[^a-z0-9]+", stem):
+            if len(tok) >= 2 and tok not in _STOP_TOKENS:
+                tokens.add(tok)
+    return tokens
+
+
+def _collect_reference_context(
+    lang: str,
+    root: Path,
+    target_paths: list[str],
+    *,
+    max_chars: int = 8000,
+    per_file_chars: int = 2000,
+) -> str:
+    """收集当前批次依赖的前置层/被引用包 API 契约作为只读参考，同域优先，避免跨包猜字段和签名。"""
+    exclude = {p.replace("\\", "/").lstrip("./") for p in target_paths}
+    candidates: list[str] = []
+    seen: set[str] = set()
+
+    def _add_dir(rel_dir: str, suffix: str) -> None:
+        d = root / rel_dir
+        if not d.is_dir():
+            return
+        try:
+            children = sorted(d.iterdir(), key=lambda p: p.name)
+        except OSError:
+            return
+        for child in children:
+            if not child.is_file() or child.suffix != suffix:
+                continue
+            if child.name.endswith("_test.go") or child.name.endswith("Test.java"):
+                continue
+            rel = child.relative_to(root).as_posix()
+            if rel in exclude or rel in seen:
+                continue
+            seen.add(rel)
+            candidates.append(rel)
+
+    if lang == "go":
+        # 1) 优先从目标文件已有源码解析 internal/* import
+        for rel in target_paths:
+            p = root / rel
+            if not p.is_file():
+                continue
+            try:
+                src = p.read_text(encoding="utf-8", errors="ignore")
+            except OSError:
+                continue
+            for imp_dir in _GO_LOCAL_IMPORT_RE.findall(src):
+                _add_dir(imp_dir, ".go")
+        # 2) 按分层依赖补充前置层（防止新文件尚未有 import）
+        joined = " ".join(exclude)
+        if "internal/repository/" in joined:
+            _add_dir("internal/model", ".go")
+        if "internal/service/" in joined:
+            _add_dir("internal/model", ".go")
+            _add_dir("internal/repository", ".go")
+        if "internal/handler/" in joined or "main.go" in exclude:
+            _add_dir("internal/service", ".go")
+            _add_dir("internal/model", ".go")
+        if "main.go" in exclude:
+            _add_dir("internal/repository", ".go")
+            _add_dir("internal/handler", ".go")
+    else:
+        # Java 按常见分层包补充只读参考
+        java_root = root / "src/main/java"
+        if java_root.is_dir():
+            joined = " ".join(exclude).lower()
+            want_layers: list[str] = []
+            if "repository" in joined:
+                want_layers.extend(["model", "entity"])
+            if "service" in joined:
+                want_layers.extend(["model", "entity", "dto", "repository"])
+            if "controller" in joined:
+                want_layers.extend(["service", "model", "entity", "dto", "exception"])
+            if want_layers:
+                for p in sorted(java_root.rglob("*.java")):
+                    if p.name.endswith("Test.java"):
+                        continue
+                    rel = p.relative_to(root).as_posix()
+                    if rel in exclude or rel in seen:
+                        continue
+                    parts_lower = {part.lower() for part in p.parts}
+                    if any(layer in parts_lower for layer in want_layers):
+                        seen.add(rel)
+                        candidates.append(rel)
+
+    if not candidates:
+        return ""
+
+    # 同域文件优先（如修 user_handler.go 时，user_service.go / user.go 排最前，不被 book_* 挤掉）
+    tokens = _domain_tokens(target_paths)
+    if tokens:
+        candidates.sort(
+            key=lambda rel: (
+                0 if any(t in Path(rel).stem.lower() for t in tokens) else 1,
+                rel,
+            )
+        )
+
+    blocks: list[str] = []
+    used = 0
+    for rel in candidates:
+        snippet = _extract_api_surface(lang, root, rel, max_chars=per_file_chars)
+        if not snippet:
+            continue
+        block = f"### {rel}\n```\n{snippet}\n```"
+        if used + len(block) > max_chars and blocks:
+            break
+        blocks.append(block)
+        used += len(block)
+    if not blocks:
+        return ""
+    return (
+        "\n\nRead-only reference API signatures (DO NOT output these unless also listed in target paths; "
+        "strictly match their exact struct fields, types, and method signatures):\n"
+        + "\n\n".join(blocks)
+    )
+
+
+def expand_repair_paths(
+    root: Path,
+    paths: list[str],
+    *,
+    max_files: int = 6,
+    include_siblings: bool = True,
+) -> list[str]:
+    """报错文件（可选带同目录 sibling 源文件用于补 undefined helper），上限 max_files。"""
     out: list[str] = []
     seen: set[str] = set()
     for raw in paths:
@@ -264,6 +470,8 @@ def expand_repair_paths(root: Path, paths: list[str], *, max_files: int = 6) -> 
             continue
         seen.add(norm)
         out.append(norm)
+    if not include_siblings:
+        return out[:max_files]
     dirs = {str(Path(p).parent).replace("\\", "/") for p in out}
     for d in sorted(dirs):
         dir_path = root if d in {".", ""} else root / d
@@ -329,28 +537,44 @@ async def _generate_file_batch(
     plan: dict[str, Any] | None,
     incremental: bool,
     allow_paths: set[str] | None = None,
+    reference_context: str = "",
+    repair_mode: bool = False,
 ) -> list[str]:
     allow = allow_paths if allow_paths is not None else set(paths)
     existing_bits = []
     for p in paths:
         existing_bits.append(f"### {p}\n```\n{_read_existing_snippet(root, p)}\n```")
-    plan_bits = ""
-    if plan and not incremental:
-        plan_bits = (
-            f"\nChange Plan summary: {plan.get('summary')}\n"
-            f"APIs: {plan.get('apis')}\n"
-            f"Tasks touching these files: {[t for t in (plan.get('tasks') or []) if isinstance(t, dict)]}\n"
+    if repair_mode:
+        # 修复模式：将编译器报错置顶，紧跟只读 API 契约与目标源码，减少噪音聚焦修错
+        marker = "# Validation repair hints"
+        err_block = final_spec.split(marker, 1)[-1].strip() if marker in final_spec else final_spec
+        user = (
+            f"Language: {lang}\nPort: {port}\nMode: compile-repair\n"
+            f"Fix and output ONLY these paths: {paths}\n\n"
+            f"COMPILER ERRORS TO FIX (MANDATORY — every error below MUST be fixed in the output):\n"
+            f"{err_block[:4000]}\n"
+            f"{reference_context}\n\n"
+            f"Current file contents to fix:\n" + "\n\n".join(existing_bits)
         )
-    elif plan:
-        # 修复/增量：摘要即可，完整 tasks 已在 spec 里，避免每文件再塞一遍
-        plan_bits = f"\nChange Plan summary: {plan.get('summary')}\n"
-    user = (
-        f"Language: {lang}\nPort: {port}\nMode: {'incremental' if incremental else 'greenfield'}\n"
-        f"Generate ONLY these paths: {paths}\n\n"
-        f"Requirement / plan context:\n{final_spec[:12000]}\n"
-        f"{plan_bits}\n"
-        f"Current file contents (if any):\n" + "\n\n".join(existing_bits)
-    )
+    else:
+        plan_bits = ""
+        if plan and not incremental:
+            plan_bits = (
+                f"\nChange Plan summary: {plan.get('summary')}\n"
+                f"APIs: {plan.get('apis')}\n"
+                f"Tasks touching these files: {[t for t in (plan.get('tasks') or []) if isinstance(t, dict)]}\n"
+            )
+        elif plan:
+            # 增量：摘要即可，完整 tasks 已在 spec 里，避免每文件再塞一遍
+            plan_bits = f"\nChange Plan summary: {plan.get('summary')}\n"
+        user = (
+            f"Language: {lang}\nPort: {port}\nMode: {'incremental' if incremental else 'greenfield'}\n"
+            f"Generate ONLY these paths: {paths}\n\n"
+            f"Requirement / plan context:\n{final_spec[:12000]}\n"
+            f"{plan_bits}\n"
+            f"Current file contents (if any):\n" + "\n\n".join(existing_bits)
+            + reference_context
+        )
     try:
         data = await chat_completion_json(
             system=_file_system_prompt(lang, port, incremental=incremental),
@@ -412,13 +636,22 @@ async def generate_project(
 
     written: list[str] = []
     if repair_mode:
-        targets = expand_repair_paths(root, list(repair_paths or []))
+        # 仅在缺符号/重复定义时带同目录 sibling，避免单文件签名错误顺带重写同包无关文件
+        need_siblings = bool(
+            re.search(r"undefined:|redeclared|cannot find symbol", final_spec, re.IGNORECASE)
+        )
+        targets = expand_repair_paths(
+            root,
+            list(repair_paths or []),
+            include_siblings=need_siblings,
+        )
         if not targets:
             raise CodegenError("修复模式未解析到目标文件")
         logger.info("定点修复 lang=%s files=%d targets=%s", lang, len(targets), targets)
         # 整批目标都允许写入：模型常把上一批的 helper 一起返回，不能因不在当前 3 个路径里丢掉
         allow = set(targets)
         for batch in _chunked(targets, 3):
+            ref_ctx = _collect_reference_context(lang, root, batch)
             try:
                 written.extend(
                     await _generate_file_batch(
@@ -430,6 +663,8 @@ async def generate_project(
                         plan=plan,
                         incremental=True,
                         allow_paths=allow,
+                        reference_context=ref_ctx,
+                        repair_mode=True,
                     )
                 )
             except CodegenError as e:
@@ -445,6 +680,7 @@ async def generate_project(
             raise CodegenError("增量模式未找到可修改的目标文件")
         logger.info("增量生成 lang=%s files=%d", lang, len(targets))
         for batch in _chunked(targets, 3):
+            ref_ctx = _collect_reference_context(lang, root, batch)
             written.extend(
                 await _generate_file_batch(
                     lang=lang,
@@ -454,6 +690,7 @@ async def generate_project(
                     final_spec=final_spec,
                     plan=plan,
                     incremental=True,
+                    reference_context=ref_ctx,
                 )
             )
     else:

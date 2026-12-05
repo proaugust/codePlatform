@@ -46,11 +46,11 @@ def _system_prompt(lang: str, *, incremental: bool) -> str:
             "- tasks 按依赖排序，至少 3 个任务。\n"
         )
     fe_rules = (
-        "- java：凡 apis 含业务写操作（POST/PATCH/PUT/DELETE），必须另有任务修改 frontend/ "
-        "（如 frontend/src/api/client.ts、列表/详情 Vue），acceptance 含前端可点删除/提交。\n"
-        "- 禁止把「不涉及前端」写入 risks 来回避配套 Vue。\n"
-        if lang == "java"
-        else ""
+        "- 前端只有一套共用 Vue（frontend/）。新业务加菜单，不要另起 web/ 或第二套页面。\n"
+        "- 任务 files 写 frontend/src/App.vue、frontend/src/router/index.ts、"
+        "frontend/src/api/client.ts，以及一个 frontend/src/views/ 页面。\n"
+        "- 凡 apis 含写操作，acceptance 含该菜单下可新增/编辑/删除。\n"
+        "- 禁止把「不涉及前端」写入 risks 来回避这套 Vue。\n"
     )
     return (
         "你是技术方案与任务规划 Agent。根据需求 Spec、用户硬需求与代码库基线 IR，输出 JSON（不要 markdown 围栏）。\n"

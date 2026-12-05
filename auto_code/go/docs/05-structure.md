@@ -46,9 +46,6 @@
 
 ## API 面
 
-- `* GET /health` — `main.go`
-- `* /` — `main.go`
-- `GET /health` — `main.go`
 - `* GET /health` — `internal/handler/book_handler.go`
 - `* GET /api/books` — `internal/handler/book_handler.go`
 - `* POST /api/books` — `internal/handler/book_handler.go`
@@ -56,7 +53,7 @@
 - `* PUT /api/books/{id}` — `internal/handler/book_handler.go`
 - `* DELETE /api/books/{id}` — `internal/handler/book_handler.go`
 - `* PATCH /api/books/{id}/stock` — `internal/handler/book_handler.go`
-- `* GET /{$}` — `internal/handler/book_handler.go`
+- `* GET /api/books/{id}/borrower` — `internal/handler/book_handler.go`
 - `GET /health` — `internal/handler/book_handler.go`
 - `GET /api/books` — `internal/handler/book_handler.go`
 - `POST /api/books` — `internal/handler/book_handler.go`
@@ -64,14 +61,20 @@
 - `PUT /api/books/{id}` — `internal/handler/book_handler.go`
 - `DELETE /api/books/{id}` — `internal/handler/book_handler.go`
 - `PATCH /api/books/{id}/stock` — `internal/handler/book_handler.go`
-- `GET /{$}` — `internal/handler/book_handler.go`
+- `GET /api/books/{id}/borrower` — `internal/handler/book_handler.go`
 - `* GET /api/users` — `internal/handler/user_handler.go`
 - `* POST /api/users` — `internal/handler/user_handler.go`
 - `* GET /api/users/{id}` — `internal/handler/user_handler.go`
 - `* PUT /api/users/{id}` — `internal/handler/user_handler.go`
 - `* DELETE /api/users/{id}` — `internal/handler/user_handler.go`
+- `* GET /api/users/{id}/books` — `internal/handler/user_handler.go`
+- `* POST /api/users/{id}/books` — `internal/handler/user_handler.go`
+- `* DELETE /api/users/{id}/books/{bookId}` — `internal/handler/user_handler.go`
 - `GET /api/users` — `internal/handler/user_handler.go`
 - `POST /api/users` — `internal/handler/user_handler.go`
 - `GET /api/users/{id}` — `internal/handler/user_handler.go`
 - `PUT /api/users/{id}` — `internal/handler/user_handler.go`
 - `DELETE /api/users/{id}` — `internal/handler/user_handler.go`
+- `GET /api/users/{id}/books` — `internal/handler/user_handler.go`
+- `POST /api/users/{id}/books` — `internal/handler/user_handler.go`
+- `DELETE /api/users/{id}/books/{bookId}` — `internal/handler/user_handler.go`

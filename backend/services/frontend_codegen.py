@@ -101,9 +101,9 @@ def ensure_vite_proxy(root: Path, backend_port: int) -> bool:
 def _system_prompt(*, backend_port: int, frontend_port: int, incremental: bool) -> str:
     if incremental:
         scope = (
-            "Incremental edit of an existing Vue SPA. Output ONLY the requested paths "
-            "(typically src/api/client.ts, list/detail views, router). Preserve unrelated pages. "
-            "Must wire DELETE/PATCH/PUT mutations when those APIs exist (select target then call API)."
+            "Incremental edit of the ONE shared Vue SPA. Output ONLY the requested paths. "
+            "Preserve unrelated menus and pages. A new business area is a new menu item in "
+            "src/App.vue, a route in src/router/index.ts, and one view — never a second site."
         )
     else:
         scope = (
@@ -132,6 +132,9 @@ def _system_prompt(*, backend_port: int, frontend_port: int, incremental: bool) 
         "endpoints (PATCH/PUT/DELETE) with forms and error display using backend "
         "JSON fields code/message when present.\n"
         "- Chinese UI labels. Keep layout simple and usable.\n"
+        "- One system, one SPA. Business menus stay in a left sidebar in src/App.vue "
+        "(for example 图书 and 人员). Do NOT put menus in the top header, and do NOT "
+        "create another Vite app, static index.html, or files under web/.\n"
         "- package.json name: autocode-frontend; dependencies: vue, vue-router; "
         "devDependencies: vite, @vitejs/plugin-vue, typescript, vue-tsc, "
         "@vue/tsconfig, @types/node — use recent stable versions.\n"
@@ -159,23 +162,18 @@ def _frontend_incremental_targets(root: Path, plan: dict[str, Any] | None) -> li
                 continue
             seen.add(s)
             from_plan.append(s)
-    defaults = [
-        "src/api/client.ts",
-        "src/views/BookListView.vue",
-        "src/views/BookDetailView.vue",
-        "src/router/index.ts",
-        "src/types.ts",
-    ]
-    # 只保留磁盘已有或 plan 点名的；新建缺失的 client/list
+    # 新业务只占一个菜单：壳（App/路由/客户端）+ 计划里的第一个新页面
+    pinned = ["src/App.vue", "src/router/index.ts", "src/api/client.ts"]
+    views = [p for p in from_plan if p.startswith("src/views/")]
     out: list[str] = []
-    for p in from_plan + defaults:
+    for p in views + pinned + from_plan:
         if p in out:
             continue
-        if (root / p).is_file() or p in ("src/api/client.ts", "src/views/BookListView.vue"):
+        if (root / p).is_file() or p.startswith("src/"):
             out.append(p)
         if len(out) >= 4:
             break
-    return out or ["src/api/client.ts", "src/views/BookListView.vue"]
+    return out or pinned[:3]
 
 
 def _read_fe_snippet(root: Path, rel: str, *, max_chars: int = 5000) -> str:

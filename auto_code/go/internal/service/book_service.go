@@ -8,16 +8,19 @@ import (
 
 	"example.com/autocode/internal/model"
 	"example.com/autocode/internal/repository"
-
-	"github.com/jackc/pgx/v5/pgconn"
 )
 
 type BookService struct {
-	repo *repository.BookRepository
+	repo     *repository.BookRepository
+	userRepo *repository.UserRepository
 }
 
 func NewBookService(repo *repository.BookRepository) *BookService {
 	return &BookService{repo: repo}
+}
+
+func NewBookServiceWithUsers(repo *repository.BookRepository, userRepo *repository.UserRepository) *BookService {
+	return &BookService{repo: repo, userRepo: userRepo}
 }
 
 func mapRepoError(err error) error {
@@ -31,9 +34,8 @@ func mapRepoError(err error) error {
 	if errors.Is(err, repository.ErrNotFound) {
 		return ErrNotFound
 	}
-	var pgErr *pgconn.PgError
-	if errors.As(err, &pgErr) && pgErr.Code == "23514" {
-		return ErrValidation
+	if errors.Is(err, repository.ErrConflict) {
+		return ErrConflict
 	}
 	log.Printf("store error: %v", err)
 	return ErrInternal
@@ -48,12 +50,27 @@ func validateBook(req model.BookRequest) (string, string, error) {
 	return title, author, nil
 }
 
-func (s *BookService) List(ctx context.Context) ([]*model.Book, error) {
-	books, err := s.repo.List(ctx)
+func (s *BookService) List(ctx context.Context, ownerUserID int64) ([]*model.Book, error) {
+	books, err := s.repo.List(ctx, ownerUserID)
 	if err != nil {
 		return nil, mapRepoError(err)
 	}
+	s.fillBorrowerNames(books)
 	return books, nil
+}
+
+func (s *BookService) fillBorrowerNames(books []*model.Book) {
+	if s.userRepo == nil {
+		return
+	}
+	for _, b := range books {
+		if b.BorrowerID == nil {
+			continue
+		}
+		if u, ok := s.userRepo.GetByID(*b.BorrowerID); ok {
+			b.BorrowerName = u.Name
+		}
+	}
 }
 
 func (s *BookService) Get(ctx context.Context, id int64) (*model.Book, error) {
@@ -64,6 +81,7 @@ func (s *BookService) Get(ctx context.Context, id int64) (*model.Book, error) {
 	if err != nil {
 		return nil, mapRepoError(err)
 	}
+	s.fillBorrowerNames([]*model.Book{book})
 	return book, nil
 }
 
@@ -112,8 +130,43 @@ func (s *BookService) Delete(ctx context.Context, id int64) error {
 	if id <= 0 {
 		return ErrInvalidID
 	}
+	if s.userRepo != nil {
+		if _, ok := s.userRepo.ActiveBorrowByBook(id); ok {
+			return ErrConflict
+		}
+	}
 	if err := s.repo.Delete(ctx, id); err != nil {
 		return mapRepoError(err)
 	}
 	return nil
+}
+
+func (s *BookService) ListByOwner(ctx context.Context, ownerUserID int64) ([]*model.Book, error) {
+	if ownerUserID <= 0 {
+		return nil, ErrInvalidID
+	}
+	books, err := s.repo.List(ctx, ownerUserID)
+	if err != nil {
+		return nil, mapRepoError(err)
+	}
+	s.fillBorrowerNames(books)
+	return books, nil
+}
+
+func (s *BookService) Borrower(ctx context.Context, bookID int64) (*model.Borrower, error) {
+	if bookID <= 0 {
+		return nil, ErrInvalidID
+	}
+	book, err := s.repo.Get(ctx, bookID)
+	if err != nil {
+		return nil, mapRepoError(err)
+	}
+	if book.BorrowerID == nil || s.userRepo == nil {
+		return nil, nil
+	}
+	u, ok := s.userRepo.GetByID(*book.BorrowerID)
+	if !ok {
+		return nil, nil
+	}
+	return &model.Borrower{ID: u.ID, Name: u.Name}, nil
 }

@@ -34,13 +34,31 @@ a {
 .app-shell {
   min-height: 100vh;
   display: flex;
+  flex-direction: row;
+}
+
+.sider {
+  width: 200px;
+  flex-shrink: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+  padding: 20px 14px;
+  background: var(--panel);
+  border-right: 1px solid var(--border);
+}
+
+.app-body {
+  flex: 1;
+  min-width: 0;
+  display: flex;
   flex-direction: column;
 }
 
 .app-header {
   display: flex;
-  flex-wrap: wrap;
   align-items: center;
+  justify-content: flex-end;
   gap: 16px;
   padding: 14px 24px;
   background: var(--panel);
@@ -59,12 +77,13 @@ a {
 
 .nav {
   display: flex;
-  gap: 14px;
-  margin-left: 12px;
+  flex-direction: column;
+  gap: 4px;
 }
 
 .nav a {
-  padding: 6px 10px;
+  display: block;
+  padding: 8px 12px;
   border-radius: 6px;
   color: var(--muted);
   font-weight: 500;
@@ -148,7 +167,8 @@ a {
   min-width: 220px;
 }
 
-input {
+input,
+select {
   padding: 8px 10px;
   border: 1px solid var(--border);
   border-radius: 6px;
@@ -201,6 +221,12 @@ input:focus {
 
 .btn.ghost {
   background: transparent;
+}
+
+.btn.danger {
+  color: var(--danger);
+  border-color: #fecaca;
+  background: var(--danger-bg);
 }
 
 .btn.small {

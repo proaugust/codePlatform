@@ -964,10 +964,12 @@ async function onStartFrontend() {
       detail: JSON.stringify(data, null, 2),
       url: typeof data.url === 'string' ? data.url : FRONTEND_URL.value,
     })
-    if (typeof data.listening === 'boolean') {
-      frontendListening.value = data.listening
-    }
-    if (!frontendListening.value) {
+    const listening =
+      data.listening === true ||
+      data.already_running === true ||
+      (data.ok === true && data.listening !== false)
+    frontendListening.value = listening
+    if (!listening) {
       throw new Error(String(data.message || '前端未就绪，可点「同步日志」查看输出'))
     }
   } catch (e) {
@@ -1241,10 +1243,13 @@ async function onAnalyzeAdvanced() {
 }
 
 function onKeydown(e: KeyboardEvent) {
-  if (e.key === 'Enter' && !e.shiftKey) {
-    e.preventDefault()
-    onSend()
+  if (e.key !== 'Enter' || e.shiftKey || e.isComposing) return
+  e.preventDefault()
+  if (e.ctrlKey) {
+    void onPlanAndExecute()
+    return
   }
+  void onPlan()
 }
 
 /** 在根壳挂载一次，保证跨页共享状态 */

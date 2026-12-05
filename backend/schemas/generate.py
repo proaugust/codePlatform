@@ -226,6 +226,7 @@ class FrontendStartResponse(BaseModel):
     ok: bool
     started: bool = False
     already_running: bool = False
+    listening: bool = False
     lang: str
     port: int
     url: str

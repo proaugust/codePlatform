@@ -64,21 +64,6 @@
       {
         "method": "*",
         "path": "GET /health",
-        "source": "main.go"
-      },
-      {
-        "method": "*",
-        "path": "/",
-        "source": "main.go"
-      },
-      {
-        "method": "GET",
-        "path": "/health",
-        "source": "main.go"
-      },
-      {
-        "method": "*",
-        "path": "GET /health",
         "source": "internal/handler/book_handler.go"
       },
       {
@@ -113,7 +98,7 @@
       },
       {
         "method": "*",
-        "path": "GET /{$}",
+        "path": "GET /api/books/{id}/borrower",
         "source": "internal/handler/book_handler.go"
       },
       {
@@ -153,7 +138,7 @@
       },
       {
         "method": "GET",
-        "path": "/{$}",
+        "path": "/api/books/{id}/borrower",
         "source": "internal/handler/book_handler.go"
       },
       {
@@ -182,6 +167,21 @@
         "source": "internal/handler/user_handler.go"
       },
       {
+        "method": "*",
+        "path": "GET /api/users/{id}/books",
+        "source": "internal/handler/user_handler.go"
+      },
+      {
+        "method": "*",
+        "path": "POST /api/users/{id}/books",
+        "source": "internal/handler/user_handler.go"
+      },
+      {
+        "method": "*",
+        "path": "DELETE /api/users/{id}/books/{bookId}",
+        "source": "internal/handler/user_handler.go"
+      },
+      {
         "method": "GET",
         "path": "/api/users",
         "source": "internal/handler/user_handler.go"
@@ -204,6 +204,21 @@
       {
         "method": "DELETE",
         "path": "/api/users/{id}",
+        "source": "internal/handler/user_handler.go"
+      },
+      {
+        "method": "GET",
+        "path": "/api/users/{id}/books",
+        "source": "internal/handler/user_handler.go"
+      },
+      {
+        "method": "POST",
+        "path": "/api/users/{id}/books",
+        "source": "internal/handler/user_handler.go"
+      },
+      {
+        "method": "DELETE",
+        "path": "/api/users/{id}/books/{bookId}",
         "source": "internal/handler/user_handler.go"
       }
     ],

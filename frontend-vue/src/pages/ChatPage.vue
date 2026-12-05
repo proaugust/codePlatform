@@ -30,6 +30,7 @@ const {
   onRestore,
   onPlan,
   onPlanAndExecute,
+  onKeydown,
 } = usePlatform()
 
 const applying = computed(() => planning.value || executing.value)
@@ -112,15 +113,16 @@ const applying = computed(() => planning.value || executing.value)
           v-model="input"
           class="chat-input"
           rows="3"
-          placeholder="输入需求…"
+          placeholder="输入需求… 回车分析，Ctrl+回车执行"
           :disabled="!canChat"
+          @keydown="onKeydown"
         />
         <div class="chat-actions">
           <button
             type="button"
             class="btn-secondary"
             :disabled="!canPlan"
-            title="只给建议和选项，不改代码"
+            title="回车：只给建议和选项，不改代码"
             @click="onPlan"
           >
             {{ planning && !executing ? '分析中…' : '分析' }}
@@ -129,7 +131,7 @@ const applying = computed(() => planning.value || executing.value)
             type="button"
             class="btn-gen"
             :disabled="!canPlan || busy"
-            title="先核对多轮对话，没有大出入就直接改代码"
+            title="Ctrl+回车：先核对多轮对话，没有大出入就直接改代码"
             @click="onPlanAndExecute"
           >
             {{ executing ? '执行中…' : '执行' }}
@@ -137,7 +139,7 @@ const applying = computed(() => planning.value || executing.value)
           <span v-if="applying && pipelineNote" class="muted">{{ pipelineNote }}</span>
           <span v-else-if="planReady" class="muted">计划就绪</span>
           <span v-else-if="readyToPlan" class="muted">可分析</span>
-          <span v-else class="muted">分析 = 建议 · 执行 = 核对后改代码</span>
+          <span v-else class="muted">回车分析 · Ctrl+回车执行</span>
         </div>
       </div>
 
